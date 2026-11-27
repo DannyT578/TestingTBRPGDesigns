@@ -17,6 +17,8 @@
 #include "SG/Battle/SGBattleTransition.h"
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Characters/SGCombatUnit.h"
+#include "SG/Combat/SGAimRing.h"
+#include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Characters/SGEnemyUnit.h"
 #include "SG/Characters/SGHeroCharacter.h"
 #include "SG/Core/SGBattleSettings.h"
@@ -70,6 +72,20 @@ namespace
 bool USGBattleSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TStatId USGBattleSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(USGBattleSubsystem, STATGROUP_Tickables);
+}
+
+void USGBattleSubsystem::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	if (TurnState == ESGTurnState::Aiming)
+	{
+		TickAim(DeltaTime);
+	}
 }
 
 TArray<ASGEnemyUnit*> USGBattleSubsystem::GetEnemyUnits() const
@@ -463,7 +479,7 @@ void USGBattleSubsystem::NextTurn()
 			const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
 			if (CurrentActor.IsValid() && Targets.Num() > 0)
 			{
-				ExecuteAttack(CurrentActor.Get(), Targets[0]);
+				BeginHeroAttack(Targets[0], /*bAutoAim*/ true);
 			}
 			else
 			{
@@ -500,7 +516,7 @@ void USGBattleSubsystem::EnemyAct()
 	ExecuteAttack(Enemy, Hero);
 }
 
-void USGBattleSubsystem::ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target)
+void USGBattleSubsystem::ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target, float AimMultiplier, FGameplayTag AimGrade)
 {
 	TurnState = ESGTurnState::Acting;
 	RefreshHUD();
@@ -509,12 +525,150 @@ void USGBattleSubsystem::ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* T
 	Payload.EventTag = SGTags::Event_Action_Attack;
 	Payload.Instigator = Attacker;
 	Payload.Target = Target;
+	// The aim result rides on the event (see USGAttackAbility): magnitude = multiplier, tag = grade.
+	Payload.EventMagnitude = AimMultiplier;
+	if (AimGrade.IsValid())
+	{
+		Payload.InstigatorTags.AddTag(AimGrade);
+	}
 	const int32 Activated = Attacker->GetAbilitySystemComponent()->HandleGameplayEvent(SGTags::Event_Action_Attack, &Payload);
 	if (Activated == 0)
 	{
 		UE_LOG(LogSG, Warning, TEXT("%s has no ability for Event.Action.Attack; turn skipped."), *Attacker->GetName());
 		EndTurn();
 	}
+}
+
+// =============================================================================================
+// Aim ring (M4): target confirmed -> ring -> attack event carrying the grade
+// =============================================================================================
+
+void USGBattleSubsystem::BeginHeroAttack(ASGCombatUnit* Target, bool bInAutoAim)
+{
+	ASGCombatUnit* Hero = CurrentActor.Get();
+	if (!Hero || !Target)
+	{
+		return;
+	}
+	const USGAimRingConfig* Config = Hero->GetAimRingConfig();
+	if (!Config)
+	{
+		ExecuteAttack(Hero, Target); // no ring set up: a plain hit
+		return;
+	}
+
+	if (!AimRing)
+	{
+		AimRing = NewObject<USGAimRing>(this);
+	}
+	AimRing->Start(Config);
+	AimTarget = Target;
+	bAutoAim = bInAutoAim;
+	AutoAimHeld = 0.0f;
+	AimGradesShown = 0;
+	bAimResolved = false;
+	PendingGradeLabel = FText::GetEmpty();
+	TurnState = ESGTurnState::Aiming;
+	ShowMessage(LOCTEXT("AimPrompt", "Hold Confirm  -  release when the rings meet"));
+	UE_LOG(LogSG, Log, TEXT("Aim ring up on %s (%d ring(s))"), *Target->GetName(), AimRing->GetNumSteps());
+	PushAimView(false);
+}
+
+void USGBattleSubsystem::TickAim(float DeltaTime)
+{
+	if (!AimRing || bAimResolved)
+	{
+		return;
+	}
+
+	if (bAutoAim)
+	{
+		// Debug: a virtual player who presses at once and releases near the aligned moment.
+		if (AimRing->GetPhase() == USGAimRing::EPhase::WaitingForPress && AimRing->Press())
+		{
+			const FSGAimRingStep& Step = AimRing->GetConfig()->Rings[AimRing->GetStepIndex()];
+			const float Jitter = GetDefault<USGBattleSettings>()->DebugAutoAimJitterSeconds;
+			AutoAimHeld = 0.0f;
+			AutoAimReleaseAt = Step.CloseSeconds + FMath::FRandRange(-Jitter, Jitter);
+		}
+		else if (AimRing->GetPhase() == USGAimRing::EPhase::Closing)
+		{
+			AutoAimHeld += DeltaTime;
+			if (AutoAimHeld >= AutoAimReleaseAt)
+			{
+				AimRing->Release();
+			}
+		}
+	}
+
+	AimRing->Tick(DeltaTime);
+
+	// One pop-up per graded ring (Release() or a timeout inside Tick() may have graded one).
+	const int32 Graded = AimRing->GetStepIndex();
+	const bool bNewGrade = Graded > AimGradesShown;
+	AimGradesShown = Graded;
+	PushAimView(bNewGrade);
+
+	if (AimRing->IsFinished())
+	{
+		ResolveAim();
+	}
+}
+
+void USGBattleSubsystem::ResolveAim()
+{
+	bAimResolved = true;
+	const USGAimRingConfig* Config = AimRing->GetConfig();
+	const ESGAimGrade Grade = AimRing->GetFinalGrade();
+	const float Multiplier = AimRing->GetFinalMultiplier();
+	PendingGradeLabel = Config ? Config->GetTuning(Grade).Label : FText::GetEmpty();
+	UE_LOG(LogSG, Log, TEXT("Aim result: %s x%.2f"), *UEnum::GetValueAsString(Grade), Multiplier);
+
+	const FGameplayTag GradeTag = Grade == ESGAimGrade::Perfect ? SGTags::AimGrade_Perfect
+		: (Grade == ESGAimGrade::Good ? SGTags::AimGrade_Good : SGTags::AimGrade_Miss);
+
+	// Let the grade register on screen, then attack. Still "Aiming" meanwhile, so menu input stays blocked.
+	const float Hold = Config ? Config->ResultHoldSeconds : 0.0f;
+	GetWorld()->GetTimerManager().SetTimer(TurnTimer, FTimerDelegate::CreateWeakLambda(this, [this, Multiplier, GradeTag]()
+	{
+		if (HUD)
+		{
+			HUD->SetAimRing(FSGAimRingView()); // hide the ring; the pop-up keeps fading on its own
+		}
+		if (CurrentActor.IsValid() && AimTarget.IsValid())
+		{
+			ExecuteAttack(CurrentActor.Get(), AimTarget.Get(), Multiplier, GradeTag);
+		}
+		else
+		{
+			EndTurn();
+		}
+	}), FMath::Max(Hold, KINDA_SMALL_NUMBER), false);
+}
+
+void USGBattleSubsystem::PushAimView(bool bNewGrade)
+{
+	if (!HUD || !AimRing)
+	{
+		return;
+	}
+	const USGAimRingConfig* Config = AimRing->GetConfig();
+	FSGAimRingView View;
+	View.bVisible = Config != nullptr && !AimRing->IsFinished();
+	View.InnerRadius = Config ? Config->InnerRadius : View.InnerRadius;
+	View.OuterScale = AimRing->GetOuterScale();
+	AimRing->GetBands(View.PerfectBand, View.GoodBand);
+	View.bClosing = AimRing->GetPhase() == USGAimRing::EPhase::Closing;
+	View.Step = FMath::Min(AimRing->GetStepIndex(), AimRing->GetNumSteps() - 1);
+	View.NumSteps = AimRing->GetNumSteps();
+	if (bNewGrade && Config && AimRing->HasLastGrade())
+	{
+		const FSGAimGradeTuning& Tuning = Config->GetTuning(AimRing->GetLastGrade());
+		View.bNewGrade = true;
+		View.GradeLabel = Tuning.Label;
+		View.GradeColor = Tuning.Color;
+	}
+	HUD->SetAimRing(View);
 }
 
 void USGBattleSubsystem::HandleAbilityEnded(UGameplayAbility* Ability)
@@ -530,6 +684,8 @@ void USGBattleSubsystem::HandleAbilityEnded(UGameplayAbility* Ability)
 void USGBattleSubsystem::EndTurn()
 {
 	CurrentActor.Reset();
+	AimTarget.Reset();
+	PendingGradeLabel = FText::GetEmpty();
 	TurnState = ESGTurnState::None;
 	NextTurn();
 }
@@ -590,6 +746,10 @@ void USGBattleSubsystem::HandleHealthChanged(const FOnAttributeChangeData& Chang
 	FText Message = FText::Format(LOCTEXT("Hit", "{0} hits {1} for {2}{3}"),
 		Attacker ? Attacker->GetUnitDisplayName() : FText::GetEmpty(), Victim->GetUnitDisplayName(),
 		FText::AsNumber(FMath::RoundToInt(-Delta)), bCritical ? LOCTEXT("Crit", "  CRITICAL!") : FText::GetEmpty());
+	if (!PendingGradeLabel.IsEmpty())
+	{
+		Message = FText::Format(LOCTEXT("GradedHit", "{0}   {1}"), PendingGradeLabel, Message);
+	}
 	UE_LOG(LogSG, Log, TEXT("%s (HP %.0f -> %.0f)"), *Message.ToString(), Change.OldValue, Change.NewValue);
 
 	if (Change.NewValue <= 0.0f && !Victim->IsDead())
@@ -636,10 +796,18 @@ void USGBattleSubsystem::HandleConfirm()
 		const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
 		if (Targets.IsValidIndex(TargetIndex) && CurrentActor.IsValid())
 		{
-			ExecuteAttack(CurrentActor.Get(), Targets[TargetIndex]);
+			BeginHeroAttack(Targets[TargetIndex], /*bAutoAim*/ false);
 		}
 		break;
 	}
+
+	case ESGTurnState::Aiming:
+		// The press that starts the outer ring closing (one press per ring of a sequence).
+		if (AimRing && !bAutoAim)
+		{
+			AimRing->Press();
+		}
+		break;
 
 	case ESGTurnState::GameOver:
 		if (MenuIndex == 0)
@@ -657,8 +825,29 @@ void USGBattleSubsystem::HandleConfirm()
 	}
 }
 
+void USGBattleSubsystem::HandleConfirmReleased()
+{
+	if (TurnState == ESGTurnState::Aiming && AimRing && !bAutoAim)
+	{
+		AimRing->Release(); // the next Tick notices the grade and pops up its label
+	}
+}
+
 void USGBattleSubsystem::HandleCancel()
 {
+	// Changed your mind before pressing: back to choosing a target. Once a ring is closing
+	// (or one ring of a sequence has been graded) the attack is committed.
+	if (TurnState == ESGTurnState::Aiming && AimRing && !bAutoAim && !bAimResolved
+		&& AimRing->GetStepIndex() == 0 && AimRing->GetPhase() == USGAimRing::EPhase::WaitingForPress)
+	{
+		TurnState = ESGTurnState::SelectingTarget;
+		if (HUD)
+		{
+			HUD->SetAimRing(FSGAimRingView());
+		}
+		ShowMessage(LOCTEXT("PickTargetAgain", "Choose a target"));
+		return;
+	}
 	if (TurnState == ESGTurnState::SelectingTarget)
 	{
 		TurnState = ESGTurnState::AwaitingCommand;
@@ -896,7 +1085,9 @@ void USGBattleSubsystem::RefreshHUD()
 
 	// Enemy list, with the target marker while choosing.
 	const TArray<ASGEnemyUnit*> Living = GetLivingEnemies();
-	const ASGEnemyUnit* Targeted = (TurnState == ESGTurnState::SelectingTarget && Living.IsValidIndex(TargetIndex)) ? Living[TargetIndex] : nullptr;
+	ASGEnemyUnit* Targeted = (TurnState == ESGTurnState::SelectingTarget && Living.IsValidIndex(TargetIndex)) ? Living[TargetIndex] : nullptr;
+	// The chevron follows the highlighted enemy while choosing; during the ring it marks the chosen one.
+	HUD->SetTargetActor(TurnState == ESGTurnState::Aiming ? AimTarget.Get() : Targeted);
 	FString Enemies;
 	for (const ASGEnemyUnit* Enemy : SpawnedEnemies)
 	{

@@ -6,6 +6,8 @@
 #include "SG/Abilities/SGAttributeSet.h"
 #include "SG/Abilities/SGDamageEffect.h"
 #include "SG/Characters/SGCombatUnit.h"
+#include "SG/Combat/SGAimRingConfig.h"
+#include "SG/Combat/SGImpactFeedback.h"
 #include "SG/Core/SGBattleSettings.h"
 #include "SG/Core/SGGameplayTags.h"
 #include "SG/Core/SGLog.h"
@@ -38,6 +40,18 @@ void USGAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, 
 		return;
 	}
 
+	// The event's magnitude is 0 when a sender doesn't set it, so only a positive value counts.
+	AimMultiplier = TriggerEventData->EventMagnitude > 0.0f ? TriggerEventData->EventMagnitude : 1.0f;
+	AimGrade = FGameplayTag();
+	const FGameplayTag Grades[] = { SGTags::AimGrade_Perfect, SGTags::AimGrade_Good, SGTags::AimGrade_Miss };
+	for (const FGameplayTag& Grade : Grades)
+	{
+		if (TriggerEventData->InstigatorTags.HasTagExact(Grade))
+		{
+			AimGrade = Grade;
+		}
+	}
+
 	float ImpactSeconds = 0.0f;
 	float TotalSeconds = 0.0f;
 	Attacker->BeginAttackPresentation(Target, ImpactSeconds, TotalSeconds);
@@ -62,7 +76,8 @@ void USGAttackAbility::HandleImpact()
 	FGameplayEffectSpecHandle Spec = MakeOutgoingGameplayEffectSpec(DamageEffect, GetAbilityLevel());
 	if (Spec.IsValid())
 	{
-		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_DamageMultiplier, bCritical ? Settings->CritMultiplier : 1.0f);
+		const float CritMultiplier = bCritical ? Settings->CritMultiplier : 1.0f;
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_DamageMultiplier, CritMultiplier * AimMultiplier);
 		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Critical, bCritical ? 1.0f : 0.0f);
 		ApplyGameplayEffectSpecToTarget(GetCurrentAbilitySpecHandle(), GetCurrentActorInfo(), GetCurrentActivationInfo(),
 			Spec, UAbilitySystemBlueprintLibrary::AbilityTargetDataFromActor(Target));
@@ -74,6 +89,20 @@ void USGAttackAbility::HandleImpact()
 		{
 			Victim->PlayHitReaction();
 		}
+	}
+
+	// Hit feel for the aim grade, after the hit reaction started, so the hitstop freezes the victim
+	// mid-flinch (that frozen frame is what sells the impact).
+	ASGCombatUnit* Striker = Cast<ASGCombatUnit>(GetAvatarActorFromActorInfo());
+	const USGAimRingConfig* Ring = Striker ? Striker->GetAimRingConfig() : nullptr;
+	if (Ring && AimGrade.IsValid())
+	{
+		const ESGAimGrade Grade = AimGrade == SGTags::AimGrade_Perfect ? ESGAimGrade::Perfect
+			: (AimGrade == SGTags::AimGrade_Good ? ESGAimGrade::Good : ESGAimGrade::Miss);
+		TArray<AActor*> Frozen;
+		Striker->GetStrikingActors(Frozen);
+		Frozen.Add(Target);
+		SGImpactFeedback::Play(this, Frozen, Ring->GetTuning(Grade));
 	}
 
 	UAbilityTask_WaitDelay* WaitRecover = UAbilityTask_WaitDelay::WaitDelay(this, RecoverSeconds);

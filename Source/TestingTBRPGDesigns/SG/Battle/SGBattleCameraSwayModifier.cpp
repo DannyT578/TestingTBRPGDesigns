@@ -48,6 +48,21 @@ void USGBattleCameraSwayModifier::SetMotionScale(float NewMotionScale)
 	MotionScale = FMath::Clamp(NewMotionScale, 0.f, 1.f);
 }
 
+void USGBattleCameraSwayModifier::AddImpactShake(float Amplitude, float Seconds)
+{
+	if (Amplitude <= 0.f || Seconds <= 0.f)
+	{
+		return;
+	}
+	// A new hit replaces a weaker shake still running, but never cuts a stronger one short.
+	if (Amplitude >= ShakeAmplitude * (ShakeDuration > 0.f ? ShakeRemaining / ShakeDuration : 0.f))
+	{
+		ShakeAmplitude = Amplitude;
+		ShakeDuration = Seconds;
+		ShakeRemaining = Seconds;
+	}
+}
+
 bool USGBattleCameraSwayModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV)
 {
 	// The base class updates Alpha
@@ -59,6 +74,18 @@ bool USGBattleCameraSwayModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo
 	if (IntensityBlendTime > 0.f)
 	{
 		CurrentIntensity = FMath::FInterpConstantTo(CurrentIntensity, TargetIntensity, DeltaTime, IntensityBlendTime);
+	}
+
+	// Impact shake first: it must still play when the sway itself is turned down to zero.
+	if (ShakeRemaining > 0.f)
+	{
+		ShakeRemaining = FMath::Max(ShakeRemaining - DeltaTime, 0.f);
+		// Squared falloff: a hard jolt that settles quickly. Different phases per axis so it isn't a
+		// straight diagonal wobble.
+		const float Falloff = FMath::Square(ShakeRemaining / ShakeDuration);
+		const float W = 2.f * UE_PI * ImpactShakeFrequency * (ShakeDuration - ShakeRemaining);
+		const float Amp = ShakeAmplitude * Falloff * MotionScale;
+		InOutPOV.Rotation += FRotator(Amp * FMath::Sin(W), Amp * 0.7f * FMath::Sin(W * 1.31f + 1.1f), Amp * 0.4f * FMath::Sin(W * 0.83f + 2.3f));
 	}
 
 	const float Scale = Alpha * CurrentIntensity * MotionScale;

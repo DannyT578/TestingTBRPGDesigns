@@ -16,7 +16,7 @@ The hero's spirit beast. It rises out of the hero's shadow when a battle starts,
 | `BP_SGBeast_Rougarou` | The beast (Rampage mesh at 0.85 scale, clips, materials, tuning) | `/Game/_SG/Beasts/Rougarou/` |
 | `M_SG_BeastShadowOverlay` | Overlay material: darkens the body below a world height | `/Game/_SG/VFX/Beast/` |
 | `M_SG_ShadowPool` | Deferred decal: dark pool with a writhing edge | `/Game/_SG/VFX/Beast/` |
-| `M_SG_ShadowLink` | Deferred decal: long capsule-shaped shadow with the pool's writhing edge and dark bands flowing along it | `/Game/_SG/VFX/Beast/` |
+| `M_SG_ShadowLink` | Deferred decal: a **solid** dark strip with soft sides and tapered ends (owner: no aura in the link, 2026-11-27) | `/Game/_SG/VFX/Beast/` |
 | Hero hook-up | `BP_SGHero` → Beast → `BeastClass`, `CommandBeastAnim` | `SG/Characters/SGHeroCharacter.h/.cpp` |
 
 ## How it connects

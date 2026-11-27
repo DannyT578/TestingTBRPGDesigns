@@ -9,6 +9,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "InputAction.h"
 #include "SG/Beasts/SGBeastActor.h"
+#include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Core/SGLog.h"
 
 ASGHeroCharacter::ASGHeroCharacter()
@@ -106,6 +107,20 @@ void ASGHeroCharacter::BeginAttackPresentation(AActor* Target, float& OutImpactS
 
 	// The beast's leap-and-strike sets the timing: the hit lands with its claws.
 	Beast->JoinAttack(Target, OutImpactSeconds, OutTotalSeconds);
+}
+
+const USGAimRingConfig* ASGHeroCharacter::GetAimRingConfig() const
+{
+	return AimRing;
+}
+
+void ASGHeroCharacter::GetStrikingActors(TArray<AActor*>& OutActors)
+{
+	Super::GetStrikingActors(OutActors);
+	if (Beast)
+	{
+		OutActors.Add(Beast); // the beast's claws are what actually connect
+	}
 }
 
 void ASGHeroCharacter::PlayHitReaction()

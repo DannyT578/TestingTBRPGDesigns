@@ -25,7 +25,7 @@ public class TestingTBRPGDesigns : ModuleRules
 
 			"EnhancedInput",     // input actions + mapping contexts (keyboard/mouse and gamepad)
 			"DeveloperSettings", // UDeveloperSettings base for Project Settings pages (USGBattleSettings)
-			"Niagara",           // UNiagaraComponent on the beast (shadow tether FX, eruption burst)
+			"Niagara",           // Niagara systems on the beast (eruption burst)
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

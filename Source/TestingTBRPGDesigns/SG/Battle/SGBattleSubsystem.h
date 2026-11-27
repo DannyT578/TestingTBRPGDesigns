@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "SGBattleSubsystem.generated.h"
 
@@ -14,6 +15,7 @@ class ASGPlayerController;
 class UCameraModifier;
 class UGameplayAbility;
 class ULevelStreamingDynamic;
+class USGAimRing;
 class USGBattleHUD;
 class USGBattleTransition;
 struct FOnAttributeChangeData;
@@ -39,6 +41,7 @@ enum class ESGTurnState : uint8
 	None,             // between turns / not fighting
 	AwaitingCommand,  // hero's turn: action menu open
 	SelectingTarget,  // hero picked Attack: choosing an enemy
+	Aiming,           // hero picked a target: the aim ring is up (M4)
 	EnemyThinking,    // short pause before an enemy acts
 	Acting,           // an ability is playing out
 	Victory,          // all enemies down
@@ -55,9 +58,13 @@ enum class ESGTurnState : uint8
  * On the hero's turn the action menu opens; enemies attack the hero after a short pause. Actions are
  * GameplayAbilities triggered by gameplay events; damage is a GameplayEffect; the subsystem only
  * listens (Health changes, ability ended) and decides what happens next.
+ *
+ * Aim ring (M4): between the hero's target confirm and the Attack ability, the subsystem runs a
+ * USGAimRing (input in, HUD out) and sends its result with the attack event. It is a TICKABLE world
+ * subsystem only for that: the ring needs per-frame time, everything else runs on timers.
  */
 UCLASS()
-class TESTINGTBRPGDESIGNS_API USGBattleSubsystem : public UWorldSubsystem
+class TESTINGTBRPGDESIGNS_API USGBattleSubsystem : public UTickableWorldSubsystem
 {
 	GENERATED_BODY()
 
@@ -81,6 +88,7 @@ public:
 
 	// ---- Player input (forwarded by ASGPlayerController while battle contexts are active) ----
 	void HandleConfirm();
+	void HandleConfirmReleased();
 	void HandleCancel();
 	void HandleNavigate(const FVector2D& Direction);
 
@@ -99,6 +107,10 @@ protected:
 	// Battles only exist in game worlds (PIE and packaged), never in the editor's own world.
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
+	// UTickableWorldSubsystem
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
 private:
 	// ---- World flow ----
 	void BeginStageLoad();
@@ -116,7 +128,14 @@ private:
 	void StartRound();
 	void NextTurn();
 	void EnemyAct();
-	void ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target);
+	void ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target, float AimMultiplier = 1.0f, FGameplayTag AimGrade = FGameplayTag());
+
+	// ---- Aim ring (M4) ----
+	/** Hero attacks Target: through the aim ring if the hero has one, otherwise straight away. */
+	void BeginHeroAttack(ASGCombatUnit* Target, bool bAutoAim);
+	void TickAim(float DeltaTime);
+	void PushAimView(bool bNewGrade);
+	void ResolveAim();
 	void EndTurn();
 	bool CheckBattleOver();
 	void HandleAbilityEnded(UGameplayAbility* Ability);
@@ -163,6 +182,16 @@ private:
 	int32 MenuIndex = 0;
 	int32 TargetIndex = 0;
 	FText LastMessage;
+
+	// Aim ring state for the current hero attack.
+	UPROPERTY() TObjectPtr<USGAimRing> AimRing;
+	TWeakObjectPtr<ASGCombatUnit> AimTarget;
+	bool bAutoAim = false;          // debug auto battle plays the ring itself
+	float AutoAimHeld = 0.0f;       // seconds the "virtual button" has been held
+	float AutoAimReleaseAt = 0.0f;  // when it lets go
+	int32 AimGradesShown = 0;       // grades already popped up on the HUD
+	bool bAimResolved = false;
+	FText PendingGradeLabel;        // prefixed to the next hit message ("PERFECT!  Hero hits...")
 
 	// Strong (UPROPERTY): the subsystem OWNS these for the battle's duration.
 	UPROPERTY() TObjectPtr<ULevelStreamingDynamic> StageStreaming;

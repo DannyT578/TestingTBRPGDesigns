@@ -72,6 +72,11 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Debug")
 	bool bDebugAutoBattle = false;
 
+	// Auto battle also plays the aim ring: it holds and releases at the aligned moment +/- a random
+	// offset up to this, so a test run scores a mix of Perfect / Good / Miss with the real rules.
+	UPROPERTY(Config, EditAnywhere, Category = "Debug", meta = (ClampMin = "0", Units = "s", EditCondition = "bDebugAutoBattle"))
+	float DebugAutoAimJitterSeconds = 0.25f;
+
 	// ---- UI ----
 
 	// Battle HUD widget. Empty = the C++ greybox HUD (USGBattleHUD). A WBP_ subclass can restyle it.

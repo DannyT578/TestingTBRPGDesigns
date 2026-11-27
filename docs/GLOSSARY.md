@@ -61,9 +61,16 @@ One or two lines per term. **Bold links** go to the learning note that explains 
 - **Niagara data interface (Spline DI):** how a Niagara system reads outside data. The Dynamic Spline FX systems read a spline component (by default the one they're attached to) and move particles along it.
 - **Post-process material / Post Process Volume:** a material applied to the whole rendered image. The shatter transition is one, on an unbound (whole-world) volume.
 
+## Combat feel and UI (M4)
+- **Tickable World Subsystem (`UTickableWorldSubsystem`):** a World Subsystem that also gets a `Tick(DeltaTime)` every frame. The battle subsystem uses it only to run the aim ring.
+- **`CustomTimeDilation`:** a per-actor time multiplier (1 = normal). It slows that actor's tick, animation and movement without touching world timers.
+- **`NativePaint`:** a `UUserWidget` override for drawing with raw Slate draw calls (lines, text, boxes). The greybox HUD draws the aim ring and target chevron this way.
+- **Gameplay event payload (`FGameplayEventData`):** the data sent with a gameplay event: `Target`, `EventMagnitude` (a float), `InstigatorTags`, and more. The aim ring's result reaches the attack ability through it.
+
 ## Project terms
 - **Combat unit:** hero + beast as one GAS entity (one ASC).
-- **Aim ring:** the hold-and-release timing input on player attacks. Grades Perfect / Good / Miss.
+- **Aim ring:** the hold-and-release timing input on player attacks. Grades Perfect / Good / Miss. See [Aim Ring](systems/Aim_Ring.md).
+- **Hitstop:** freezing the attacker and victim for a few hundredths of a second at impact, so a hit feels heavy. Done with `AActor::CustomTimeDilation`.
 - **Reaction window:** a timed span on an enemy montage during which the player can react (parry today).
 - **Perfect Defense:** parrying every hit of a multi-hit attack. Grants a doubled next turn.
 - **Spirit (Spirit Reserve, SR):** a meter filled by parries and spent on Spirit Specials and some Beast Skills.

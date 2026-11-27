@@ -12,8 +12,8 @@ These docs are written so you can reverse-engineer the project and learn to buil
 | M1 Exploration skeleton | **Done** (2026-11-25) |
 | M2 Combat core (+ battle stages, shatter transition) | **Done** (2026-11-26) |
 | M3 Beast eruption | **Done** (2026-11-26) |
-| M4 Aim ring | Next |
-| M5 Parry | Planned (the first playable demo = M0–M5) |
+| M4 Aim ring (+ target marker) | **Done** (2026-11-27), awaiting owner playtest |
+| M5 Parry | Next (the first playable demo = M0–M5) |
 | M6–M8 Skills, enemies + boss, slice assembly | Later |
 
 **Playable now:** open `L_SG_Dungeon01` (the editor's startup map) and press Play. Walk the greybox dungeon and touch the Siege minion in each encounter room. The screen shatters into the battle **stage**: room 1 is a lone Siege minion, room 2 (same model) is a three-minion ambush.
@@ -22,13 +22,14 @@ When the stage appears, the **Rougarou** (Rampage stand-in) rises out of your sh
 
 The battle is turn-based:
 - Speed decides the order.
-- On your turn choose **Attack** → **Left/Right** to pick a target → **Confirm**.
+- On your turn choose **Attack** → **Left/Right** moves a gold chevron over the target → **Confirm**.
+- The **aim ring** appears around the enemy: **hold Confirm**, and **release** when the closing ring meets the inner one. Perfect ×1.5, Good ×1, Miss ×0.5 damage, with hitstop and camera shake on good hits.
 - Enemies play their attack animations, crits come from Luck, and the dead stay down.
 - Win and you're back where you touched the enemy. Lose and you get **Retry battle / Quit**.
 
 Controls: [Battle Flow → Controls](systems/Battle_Flow.md#controls-battle).
 
-System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md).
+System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md) · [Aim Ring](systems/Aim_Ring.md).
 
 ## Reading order
 

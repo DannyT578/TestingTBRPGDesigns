@@ -9,6 +9,7 @@
 class UAbilitySystemComponent;
 class UGameplayAbility;
 class USGAttributeSet;
+class USGAimRingConfig;
 
 /**
  * Base class for everything that fights: the hero (+ its beast) and every enemy.
@@ -66,6 +67,12 @@ public:
 	virtual void EndAttackPresentation();
 	virtual void PlayHitReaction() {}
 	virtual void PlayDeath() {}
+
+	/** The aim ring this unit's attacks use (M4). Null = attacks need no input (enemies). */
+	virtual const USGAimRingConfig* GetAimRingConfig() const { return nullptr; }
+
+	/** Actors that freeze in hitstop when this unit lands a hit (itself; the hero adds its beast). */
+	virtual void GetStrikingActors(TArray<AActor*>& OutActors) { OutActors.Add(this); }
 
 protected:
 	virtual void BeginPlay() override;

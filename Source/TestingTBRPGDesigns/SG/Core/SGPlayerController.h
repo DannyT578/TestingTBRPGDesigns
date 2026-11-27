@@ -74,6 +74,7 @@ protected:
 
 private:
 	void HandleConfirm();
+	void HandleConfirmReleased();
 	void HandleCancel();
 	void HandleNavigate(const struct FInputActionValue& Value);
 

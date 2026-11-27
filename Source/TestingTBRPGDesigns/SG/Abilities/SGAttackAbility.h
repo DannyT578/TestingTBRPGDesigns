@@ -17,7 +17,9 @@ class UGameplayEffect;
  *   -> WaitDelay(impact) -> roll crit from Luck, apply DamageEffect to target, target flinches
  *   -> WaitDelay(rest) -> presentation ends -> EndAbility (the battle flow listens for this)
  *
- * The aim ring (M4) slots in before the impact and feeds Data.DamageMultiplier.
+ * Aim ring (M4): the battle flow runs the ring BEFORE sending the event, and the event carries the
+ * result: EventMagnitude = aim damage multiplier, InstigatorTags = AimGrade.* (absent for enemies).
+ * The ability folds the multiplier into Data.DamageMultiplier and plays the grade's hit feel.
  */
 UCLASS()
 class TESTINGTBRPGDESIGNS_API USGAttackAbility : public UGameplayAbility
@@ -46,4 +48,8 @@ private:
 	TObjectPtr<AActor> Target;
 
 	float RecoverSeconds = 0.0f;
+
+	// From the trigger event (see class comment). Defaults = no ring: plain hit, no extra feel.
+	float AimMultiplier = 1.0f;
+	FGameplayTag AimGrade;
 };

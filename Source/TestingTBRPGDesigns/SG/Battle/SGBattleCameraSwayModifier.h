@@ -60,6 +60,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Battle Camera")
 	float GetCurrentSwayIntensity() const { return CurrentIntensity; }
+
+	// A short, fast, decaying shake on top of the sway (attack impacts, M4). Amplitude in degrees.
+	// Lives here rather than in a UCameraShakeBase asset: the engine's shake patterns are in the
+	// EngineCameras plugin, and one tiny decaying wobble doesn't justify another plugin dependency.
+	UFUNCTION(BlueprintCallable, Category = "Battle Camera")
+	void AddImpactShake(float Amplitude, float Seconds);
 	
 
 	// UCameraModifier interface
@@ -84,6 +90,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sway|Location")
 	FSGBattleSwayAxis UpSway;
 
+	// Impact shake frequency in Hz (fast compared with the sway, so it reads as a jolt).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Impact Shake", meta = (ClampMin = "1.0"))
+	float ImpactShakeFrequency = 22.0f;
+
 private:
 	// plain members: runtime state only, doesn't need to be exposed to blueprints
 
@@ -92,6 +102,10 @@ private:
 	float TargetIntensity = 1.0f; // Target sway intensity (0.0 to 1.0)
 	float IntensityBlendTime = 0.0f; // Time remaining to blend to target intensity
 	float MotionScale = 1.0f; // Accessibility multiplier for motion (0.0 to 1.0)
+
+	float ShakeAmplitude = 0.0f;  // peak of the current impact shake (degrees)
+	float ShakeDuration = 0.0f;
+	float ShakeRemaining = 0.0f;
 
 
 };

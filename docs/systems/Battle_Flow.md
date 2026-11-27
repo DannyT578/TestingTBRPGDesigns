@@ -87,14 +87,14 @@ sequenceDiagram
 
 ## Controls (battle)
 Navigate: W/S, arrows, left stick. Confirm: Space, Enter, gamepad A. Cancel: Backspace, Esc, gamepad B.
-Attack → Left/Right picks the target → Confirm. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*.
+Attack → Left/Right picks the target (gold chevron over it) → Confirm → **hold Confirm, release when the rings meet** ([Aim Ring](Aim_Ring.md)). Cancel before pressing goes back to target choice. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*.
 In the editor, **Esc stops Play-In-Editor**, so cancel with Backspace or B there.
 
 ## Extending it
 - **New action:** a `UGameplayAbility` with an `AbilityTrigger` on its own event tag, granted through `DefaultAbilities`, plus a menu entry in `ActionLabels` that sends that event.
 - **New stage:** duplicate a stage map, keep only local lights, place one `ASGBattleArena`, and reference the map from a formation.
 - **New transition look:** a Blueprint subclass of `USGBattleTransition` overriding Cover/Reveal, set in Project Settings.
-- **Aim ring (M4):** goes between the hero's target confirm and the ability's impact, and feeds `Data.DamageMultiplier`.
+- **Aim ring (M4, built):** runs between the hero's target confirm and the Attack event (`TurnState::Aiming`). See [Aim Ring](Aim_Ring.md).
 
 ## Gotchas
 - Stages must not contain a sun, sky atmosphere, sky light, fog or clouds; the exploration level provides those.

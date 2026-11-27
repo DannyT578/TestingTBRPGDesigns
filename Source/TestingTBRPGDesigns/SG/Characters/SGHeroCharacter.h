@@ -8,6 +8,7 @@ class ASGBeastActor;
 class UAnimSequenceBase;
 class UCameraComponent;
 class UInputAction;
+class USGAimRingConfig;
 class USpringArmComponent;
 struct FInputActionValue;
 
@@ -42,6 +43,8 @@ public:
 	virtual void BeginAttackPresentation(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds) override;
 	virtual void PlayHitReaction() override;
 	virtual void PlayDeath() override;
+	virtual const USGAimRingConfig* GetAimRingConfig() const override;
+	virtual void GetStrikingActors(TArray<AActor*>& OutActors) override;
 
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
@@ -78,6 +81,11 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast", meta = (ClampMin = "0.1"))
 	float CommandBeastPlayRate = 1.0f;
+
+	// The aim ring the hero's Attack uses (Bible: every player attack has one). DA_SG_AimRing_Basic for
+	// the slice. Unset = attacks land with no input (multiplier 1).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat")
+	TObjectPtr<USGAimRingConfig> AimRing;
 
 	void Move(const FInputActionValue& Value);
 	void Look(const FInputActionValue& Value);

@@ -38,7 +38,12 @@ void ASGPlayerController::SetupInputComponent()
 		return;
 	}
 	// Started (not Triggered): one menu step per press, not one per frame while held.
-	if (ConfirmAction)  { Input->BindAction(ConfirmAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleConfirm); }
+	if (ConfirmAction)
+	{
+		Input->BindAction(ConfirmAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleConfirm);
+		// Completed = the button was let go. The aim ring is "hold, then release on time" (M4).
+		Input->BindAction(ConfirmAction, ETriggerEvent::Completed, this, &ASGPlayerController::HandleConfirmReleased);
+	}
 	if (CancelAction)   { Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleCancel); }
 	if (NavigateAction) { Input->BindAction(NavigateAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleNavigate); }
 }
@@ -48,6 +53,14 @@ void ASGPlayerController::HandleConfirm()
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
 		Battle->HandleConfirm();
+	}
+}
+
+void ASGPlayerController::HandleConfirmReleased()
+{
+	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
+	{
+		Battle->HandleConfirmReleased();
 	}
 }
 
