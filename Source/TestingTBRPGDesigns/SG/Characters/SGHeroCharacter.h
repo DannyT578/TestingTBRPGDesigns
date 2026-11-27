@@ -1,0 +1,107 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "SG/Characters/SGCombatUnit.h"
+#include "SGHeroCharacter.generated.h"
+
+class ASGBeastActor;
+class UCameraComponent;
+class UInputAction;
+class USpringArmComponent;
+struct FInputActionValue;
+
+/**
+ * The player's hero: third-person movement and camera during exploration.
+ *
+ * The hero only REACTS to input actions (move / look / jump). Which actions are active at a
+ * given moment is decided by ASGPlayerController's mapping contexts. That split lets battle
+ * mode simply stop feeding movement actions instead of the hero checking "am I in battle?".
+ *
+ * Mesh, animation Blueprint and every tunable value are set in BP_SGHero (Manny is the
+ * placeholder model until a hero is designed).
+ */
+UCLASS(Abstract)
+class TESTINGTBRPGDESIGNS_API ASGHeroCharacter : public ASGCombatUnit
+{
+	GENERATED_BODY()
+
+public:
+	ASGHeroCharacter();
+
+	virtual FText GetUnitDisplayName() const override { return DisplayName; }
+
+	/** Back to full starting stats and alive (battle retry, or after a win when the settings say so). */
+	void ResetToStartingStats();
+
+	/** The spirit beast bound to this hero (spawned hidden at BeginPlay; null if BeastClass is unset). */
+	UFUNCTION(BlueprintPure, Category = "Beast")
+	ASGBeastActor* GetBeast() const { return Beast; }
+
+	// The beast joins the hero's actions: these forward to it (hero + beast are one unit).
+	virtual void BeginAttackPresentation(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds) override;
+	virtual void PlayHitReaction() override;
+	virtual void PlayDeath() override;
+
+protected:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	FText DisplayName = NSLOCTEXT("SG", "HeroName", "Hero");
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+	// The hero's (and its beast's, since they share one unit) stats at level 1.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	FSGUnitStats BaseStats;
+
+	// Added per level above 1.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	FSGUnitStats StatGrowthPerLevel;
+
+	// Starting level. M6's progression system will own this at runtime.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "1"))
+	int32 StartingLevel = 1;
+
+	// This hero's permanent beast (Bible: one beast per hero, no swapping). BP_SGBeast_Rougarou for the slice.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
+	TSubclassOf<ASGBeastActor> BeastClass;
+
+	void Move(const FInputActionValue& Value);
+	void Look(const FInputActionValue& Value);
+
+	// Camera boom: pulls toward the hero when something blocks the view.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+	TObjectPtr<UCameraComponent> FollowCamera;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	// Gamepad right stick (and anything else that yields an absolute look rate).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	// Mouse delta. A separate action so mouse and stick can get different sensitivity.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> MouseLookAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> JumpAction;
+
+	// Multiplier on stick look input (X = yaw, Y = pitch).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Sensitivity")
+	FVector2D StickLookSensitivity = FVector2D(1.0, 1.0);
+
+	// Multiplier on mouse look input (X = yaw, Y = pitch).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Sensitivity")
+	FVector2D MouseLookSensitivity = FVector2D(1.0, 1.0);
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<ASGBeastActor> Beast;
+
+	void ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity);
+	void MouseLook(const FInputActionValue& Value);
+};

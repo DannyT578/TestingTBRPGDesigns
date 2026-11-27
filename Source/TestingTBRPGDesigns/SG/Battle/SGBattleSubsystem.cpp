@@ -1,0 +1,933 @@
+#include "SG/Battle/SGBattleSubsystem.h"
+
+#include "AbilitySystemComponent.h"
+#include "Abilities/GameplayAbility.h"
+#include "Blueprint/UserWidget.h"
+#include "Camera/CameraModifier.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Engine/World.h"
+#include "GameplayEffectExtension.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "TimerManager.h"
+#include "SG/Abilities/SGAttributeSet.h"
+#include "SG/Battle/SGBattleArena.h"
+#include "SG/Battle/SGBattleTransition.h"
+#include "SG/Beasts/SGBeastActor.h"
+#include "SG/Characters/SGCombatUnit.h"
+#include "SG/Characters/SGEnemyUnit.h"
+#include "SG/Characters/SGHeroCharacter.h"
+#include "SG/Core/SGBattleSettings.h"
+#include "SG/Core/SGGameplayTags.h"
+#include "SG/Core/SGLog.h"
+#include "SG/Core/SGPlayerController.h"
+#include "SG/Data/SGBattleFormation.h"
+#include "SG/Encounters/SGEncounter.h"
+#include "SG/UI/SGBattleHUD.h"
+
+#define LOCTEXT_NAMESPACE "SGBattle"
+
+namespace
+{
+	// The hero's action menu. Only Attack exists in M2; the rest arrive in M6 (Beast Skills, Spirit
+	// Specials) or stay stubbed for the slice (Item, per the Bible). Index 0 must stay Attack.
+	const FText ActionLabels[] =
+	{
+		LOCTEXT("Attack", "Attack"),
+		LOCTEXT("BeastSkill", "Beast Skill"),
+		LOCTEXT("SpiritSpecial", "Spirit Special"),
+		LOCTEXT("Item", "Item"),
+	};
+	constexpr int32 NumActions = UE_ARRAY_COUNT(ActionLabels);
+	constexpr int32 AttackActionIndex = 0;
+
+	const FText GameOverLabels[] = { LOCTEXT("Retry", "Retry battle"), LOCTEXT("Quit", "Quit") };
+	constexpr int32 NumGameOverOptions = UE_ARRAY_COUNT(GameOverLabels);
+
+	// Stick/keys report -1..1; anything past this counts as a deliberate menu step.
+	constexpr float NavigateThreshold = 0.5f;
+
+	FSGMenuEntry MakeEntry(const FText& Label, bool bEnabled)
+	{
+		FSGMenuEntry Entry;
+		Entry.Label = Label;
+		Entry.bEnabled = bEnabled;
+		return Entry;
+	}
+
+	int32 Wrap(int32 Value, int32 Count)
+	{
+		return Count > 0 ? (Value % Count + Count) % Count : 0;
+	}
+}
+
+bool USGBattleSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TArray<ASGEnemyUnit*> USGBattleSubsystem::GetEnemyUnits() const
+{
+	TArray<ASGEnemyUnit*> Out;
+	for (ASGEnemyUnit* Unit : SpawnedEnemies)
+	{
+		if (Unit)
+		{
+			Out.Add(Unit);
+		}
+	}
+	return Out;
+}
+
+TArray<ASGEnemyUnit*> USGBattleSubsystem::GetLivingEnemies() const
+{
+	TArray<ASGEnemyUnit*> Out;
+	for (ASGEnemyUnit* Unit : SpawnedEnemies)
+	{
+		if (Unit && !Unit->IsDead())
+		{
+			Out.Add(Unit);
+		}
+	}
+	return Out;
+}
+
+ASGHeroCharacter* USGBattleSubsystem::GetHero() const
+{
+	return ActivePlayer.IsValid() ? Cast<ASGHeroCharacter>(ActivePlayer->GetPawn()) : nullptr;
+}
+
+// =============================================================================================
+// World flow: exploration -> cover -> stage -> fight -> cover -> exploration
+// =============================================================================================
+
+bool USGBattleSubsystem::StartBattle(ASGEncounter* Encounter, APlayerController* Player)
+{
+	if (IsInBattle())
+	{
+		return false; // touching a second enemy mid-battle (or mid-transition) must not start another one
+	}
+	if (!Encounter || Encounter->IsDefeated())
+	{
+		return false;
+	}
+	if (!Encounter->GetFormation())
+	{
+		UE_LOG(LogSG, Warning, TEXT("Encounter %s has no Formation assigned; battle not started."), *Encounter->GetName());
+		return false;
+	}
+	ASGPlayerController* SGPlayer = Cast<ASGPlayerController>(Player);
+	if (!SGPlayer || !Cast<ASGHeroCharacter>(SGPlayer->GetPawn()))
+	{
+		UE_LOG(LogSG, Warning, TEXT("StartBattle needs an ASGPlayerController possessing an ASGHeroCharacter (got %s)."), *GetNameSafe(Player));
+		return false;
+	}
+
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+
+	ActiveEncounter = Encounter;
+	ActivePlayer = SGPlayer;
+	ReturnTransform = SGPlayer->GetPawn()->GetActorTransform();
+	ReturnControlRotation = SGPlayer->GetControlRotation();
+
+	// Freeze the player immediately: the touch is the commitment, input stops during the transition.
+	SGPlayer->SetPlayMode(ESGPlayMode::Battle);
+
+	// Created once and kept: a transition may still be animating its reveal after the battle has
+	// officially ended, so it must outlive any single battle.
+	if (!Transition)
+	{
+		UClass* TransitionClass = Settings->TransitionClass.LoadSynchronous();
+		Transition = NewObject<USGBattleTransition>(this, TransitionClass ? TransitionClass : USGBattleTransition::StaticClass());
+	}
+	Transition->Cover(SGPlayer, Settings->CoverSeconds);
+
+	Phase = ESGBattlePhase::CoveringIn;
+	UE_LOG(LogSG, Log, TEXT("Battle requested via %s -> %s"), *Encounter->GetName(), *Encounter->GetFormation()->Describe());
+	GetWorld()->GetTimerManager().SetTimer(FlowTimer, this, &USGBattleSubsystem::BeginStageLoad, Settings->CoverSeconds, false);
+	return true;
+}
+
+TSoftObjectPtr<UWorld> USGBattleSubsystem::ResolveStage() const
+{
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	const USGBattleFormation* Formation = ActiveEncounter.IsValid() ? ActiveEncounter->GetFormation() : nullptr;
+	if (Formation && !Formation->Stage.IsNull())
+	{
+		return Formation->Stage;
+	}
+	return (Formation && Formation->bHasBoss && !Settings->DefaultBossStage.IsNull()) ? Settings->DefaultBossStage : Settings->DefaultStage;
+}
+
+void USGBattleSubsystem::BeginStageLoad()
+{
+	const TSoftObjectPtr<UWorld> Stage = ResolveStage();
+	if (Stage.IsNull())
+	{
+		Abort(TEXT("no stage level (set DefaultStage in Project Settings or Stage on the formation)"));
+		return;
+	}
+
+	Phase = ESGBattlePhase::LoadingStage;
+	bool bSuccess = false;
+	// A level INSTANCE: the same stage map can be loaded again for every battle, each time under a
+	// unique name, and is placed at StageLocation instead of its authored origin.
+	StageStreaming = ULevelStreamingDynamic::LoadLevelInstanceBySoftObjectPtr(
+		GetWorld(), Stage, GetDefault<USGBattleSettings>()->StageLocation, FRotator::ZeroRotator, bSuccess);
+	if (!bSuccess || !StageStreaming)
+	{
+		Abort(*FString::Printf(TEXT("stage %s failed to load"), *Stage.ToString()));
+		return;
+	}
+
+	UE_LOG(LogSG, Log, TEXT("Streaming stage %s"), *Stage.ToString());
+	StageStreaming->OnLevelShown.AddDynamic(this, &USGBattleSubsystem::HandleStageShown);
+}
+
+void USGBattleSubsystem::HandleStageShown()
+{
+	if (Phase != ESGBattlePhase::LoadingStage)
+	{
+		return;
+	}
+	ASGBattleArena* Arena = FindArenaInStage();
+	if (!Arena)
+	{
+		Abort(TEXT("the stage has no ASGBattleArena"));
+		return;
+	}
+
+	ActiveArena = Arena;
+	StageUnits(Arena);
+	BeginFight();
+}
+
+void USGBattleSubsystem::BeginFight()
+{
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	ASGEncounter* Encounter = ActiveEncounter.Get();
+
+	Phase = ESGBattlePhase::Fighting;
+	Transition->Reveal(ActivePlayer.Get(), Settings->RevealSeconds);
+
+	BindCombatants();
+	CreateHUD();
+	Round = 0;
+	ShowMessage(FText::Format(LOCTEXT("BattleStart", "{0}!"), Encounter && Encounter->GetFormation()
+		? Encounter->GetFormation()->DisplayName : LOCTEXT("Battle", "Battle")));
+
+	UE_LOG(LogSG, Log, TEXT("Battle START -> %s"), Encounter && Encounter->GetFormation() ? *Encounter->GetFormation()->Describe() : TEXT(""));
+	OnBattleStarted.Broadcast(Encounter);
+
+	// Once the stage is visible the beast erupts; the first turn starts when it has risen.
+	GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::SummonBeast, Settings->RevealSeconds, false);
+}
+
+void USGBattleSubsystem::SummonBeast()
+{
+	ASGHeroCharacter* Hero = GetHero();
+	ASGBeastActor* Beast = Hero ? Hero->GetBeast() : nullptr;
+	float SummonSeconds = 0.0f;
+	if (Beast)
+	{
+		// Anchored here, not at spawn: the hero has just been placed on its battle spot.
+		Beast->AnchorToHero();
+		SummonSeconds = Beast->Summon();
+		ShowMessage(FText::Format(LOCTEXT("BeastRises", "The {0} rises from your shadow!"), Beast->GetBeastName()));
+		UE_LOG(LogSG, Log, TEXT("Beast %s summoned (%.2fs)"), *Beast->GetName(), SummonSeconds);
+	}
+	if (SummonSeconds > 0.0f)
+	{
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::StartRound, SummonSeconds, false);
+	}
+	else
+	{
+		StartRound();
+	}
+}
+
+void USGBattleSubsystem::HideBeast()
+{
+	const ASGHeroCharacter* Hero = GetHero();
+	if (ASGBeastActor* Beast = Hero ? Hero->GetBeast() : nullptr)
+	{
+		Beast->HideImmediately();
+	}
+}
+
+void USGBattleSubsystem::FinishBattle()
+{
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	Phase = ESGBattlePhase::CoveringOut;
+	Transition->Cover(ActivePlayer.Get(), Settings->CoverSeconds);
+	GetWorld()->GetTimerManager().SetTimer(FlowTimer, this, &USGBattleSubsystem::ReturnToExploration, Settings->CoverSeconds, false);
+}
+
+void USGBattleSubsystem::ReturnToExploration()
+{
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	ASGPlayerController* Player = ActivePlayer.Get();
+	ASGEncounter* Encounter = ActiveEncounter.Get();
+
+	DestroyHUD();
+	UnbindCombatants();
+	DestroyEnemies();
+	HideBeast();
+	Combatants.Reset();
+	TurnQueue.Reset();
+	TurnState = ESGTurnState::None;
+
+	if (Player)
+	{
+		if (Player->PlayerCameraManager && ActiveCameraModifier.IsValid())
+		{
+			Player->PlayerCameraManager->RemoveCameraModifier(ActiveCameraModifier.Get());
+		}
+		if (ASGHeroCharacter* Hero = GetHero())
+		{
+			Hero->SetActorTransform(ReturnTransform, false, nullptr, ETeleportType::TeleportPhysics);
+			Player->SetControlRotation(ReturnControlRotation);
+			Player->SetViewTarget(Hero); // instant: the screen is covered
+			if (Settings->bRestoreHeroAfterVictory)
+			{
+				Hero->ResetToStartingStats();
+			}
+		}
+	}
+
+	if (StageStreaming)
+	{
+		StageStreaming->SetIsRequestingUnloadAndRemoval(true);
+		StageStreaming = nullptr;
+	}
+
+	if (Encounter)
+	{
+		Encounter->MarkDefeated(); // only victories come back here; defeat goes to the Game Over menu
+	}
+
+	if (Player)
+	{
+		Transition->Reveal(Player, Settings->RevealSeconds);
+		Player->SetPlayMode(ESGPlayMode::Exploration);
+	}
+
+	UE_LOG(LogSG, Log, TEXT("Battle END: victory. Back in exploration."));
+	Phase = ESGBattlePhase::Idle;
+	ActiveCameraModifier.Reset();
+	ActiveArena.Reset();
+	CurrentActor.Reset();
+	ActivePlayer.Reset();
+	ActiveEncounter.Reset();
+	OnBattleEnded.Broadcast(Encounter);
+}
+
+void USGBattleSubsystem::RetryBattle()
+{
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	TurnState = ESGTurnState::None;
+	Phase = ESGBattlePhase::CoveringOut;
+	RefreshHUD();
+	Transition->Cover(ActivePlayer.Get(), Settings->CoverSeconds);
+	GetWorld()->GetTimerManager().SetTimer(FlowTimer, this, &USGBattleSubsystem::RestageForRetry, Settings->CoverSeconds, false);
+}
+
+void USGBattleSubsystem::RestageForRetry()
+{
+	UnbindCombatants();
+	DestroyEnemies();
+	HideBeast(); // it sank when the hero fell; BeginFight summons it again
+	Combatants.Reset();
+	TurnQueue.Reset();
+	if (ASGHeroCharacter* Hero = GetHero())
+	{
+		Hero->ResetToStartingStats();
+	}
+	if (ASGBattleArena* Arena = ActiveArena.Get())
+	{
+		StageUnits(Arena);
+	}
+	UE_LOG(LogSG, Log, TEXT("Battle RETRY"));
+	BeginFight();
+}
+
+void USGBattleSubsystem::Abort(const TCHAR* Reason)
+{
+	UE_LOG(LogSG, Error, TEXT("Battle aborted: %s"), Reason);
+	DestroyHUD();
+	UnbindCombatants();
+	DestroyEnemies();
+	HideBeast();
+	Combatants.Reset();
+	if (StageStreaming)
+	{
+		StageStreaming->SetIsRequestingUnloadAndRemoval(true);
+		StageStreaming = nullptr;
+	}
+	if (ASGPlayerController* Player = ActivePlayer.Get())
+	{
+		if (Transition)
+		{
+			Transition->Reveal(Player, GetDefault<USGBattleSettings>()->RevealSeconds);
+		}
+		Player->SetPlayMode(ESGPlayMode::Exploration);
+	}
+	if (ASGEncounter* Encounter = ActiveEncounter.Get())
+	{
+		// Not defeated: the player can try again once the setup problem is fixed.
+		Encounter->SetActorHiddenInGame(false);
+		Encounter->SetActorEnableCollision(true);
+	}
+	Phase = ESGBattlePhase::Idle;
+	TurnState = ESGTurnState::None;
+	ActivePlayer.Reset();
+	ActiveEncounter.Reset();
+}
+
+// =============================================================================================
+// Turn flow
+// =============================================================================================
+
+void USGBattleSubsystem::StartRound()
+{
+	if (Phase != ESGBattlePhase::Fighting || CheckBattleOver())
+	{
+		return;
+	}
+
+	++Round;
+	TArray<ASGCombatUnit*> Living;
+	for (ASGCombatUnit* Unit : Combatants)
+	{
+		if (Unit && !Unit->IsDead())
+		{
+			Living.Add(Unit);
+		}
+	}
+	// Recomputed every round so Speed buffs/debuffs (M6) take effect. StableSort keeps the hero
+	// ahead of enemies with equal Speed, and enemies in formation order among themselves.
+	Living.StableSort([](const ASGCombatUnit& A, const ASGCombatUnit& B)
+	{
+		return A.GetAttributes()->GetSpeed() > B.GetAttributes()->GetSpeed();
+	});
+
+	TurnQueue.Reset();
+	for (ASGCombatUnit* Unit : Living)
+	{
+		TurnQueue.Add(Unit);
+	}
+	UE_LOG(LogSG, Log, TEXT("Round %d: %d units"), Round, TurnQueue.Num());
+	NextTurn();
+}
+
+void USGBattleSubsystem::NextTurn()
+{
+	if (Phase != ESGBattlePhase::Fighting || CheckBattleOver())
+	{
+		return;
+	}
+
+	// Skip anyone who died earlier this round.
+	ASGCombatUnit* Next = nullptr;
+	while (TurnQueue.Num() > 0 && !Next)
+	{
+		ASGCombatUnit* Candidate = TurnQueue[0].Get();
+		TurnQueue.RemoveAt(0);
+		if (Candidate && !Candidate->IsDead())
+		{
+			Next = Candidate;
+		}
+	}
+	if (!Next)
+	{
+		StartRound();
+		return;
+	}
+
+	CurrentActor = Next;
+	OnTurnStarted.Broadcast(Next);
+
+	if (Next == GetHero() && GetDefault<USGBattleSettings>()->bDebugAutoBattle)
+	{
+		// Debug: play the hero's turn like an enemy turn (pause, then attack the first living enemy).
+		TurnState = ESGTurnState::EnemyThinking;
+		ShowMessage(LOCTEXT("AutoTurn", "Your turn (auto battle)"));
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
+			if (CurrentActor.IsValid() && Targets.Num() > 0)
+			{
+				ExecuteAttack(CurrentActor.Get(), Targets[0]);
+			}
+			else
+			{
+				EndTurn();
+			}
+		}), GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+	}
+	else if (Next == GetHero())
+	{
+		TurnState = ESGTurnState::AwaitingCommand;
+		MenuIndex = AttackActionIndex;
+		ShowMessage(LOCTEXT("YourTurn", "Your turn"));
+	}
+	else
+	{
+		TurnState = ESGTurnState::EnemyThinking;
+		ShowMessage(FText::Format(LOCTEXT("EnemyTurn", "{0}'s turn"), Next->GetUnitDisplayName()));
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EnemyAct,
+			GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+	}
+}
+
+void USGBattleSubsystem::EnemyAct()
+{
+	ASGCombatUnit* Enemy = CurrentActor.Get();
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Enemy || !Hero || Enemy->IsDead())
+	{
+		EndTurn();
+		return;
+	}
+	// Enemy "AI" for the slice: there is only one player unit, so always attack it.
+	// M7 replaces this with a weighted choice from the enemy definition.
+	ExecuteAttack(Enemy, Hero);
+}
+
+void USGBattleSubsystem::ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target)
+{
+	TurnState = ESGTurnState::Acting;
+	RefreshHUD();
+
+	FGameplayEventData Payload;
+	Payload.EventTag = SGTags::Event_Action_Attack;
+	Payload.Instigator = Attacker;
+	Payload.Target = Target;
+	const int32 Activated = Attacker->GetAbilitySystemComponent()->HandleGameplayEvent(SGTags::Event_Action_Attack, &Payload);
+	if (Activated == 0)
+	{
+		UE_LOG(LogSG, Warning, TEXT("%s has no ability for Event.Action.Attack; turn skipped."), *Attacker->GetName());
+		EndTurn();
+	}
+}
+
+void USGBattleSubsystem::HandleAbilityEnded(UGameplayAbility* Ability)
+{
+	if (TurnState != ESGTurnState::Acting || !Ability || Ability->GetAvatarActorFromActorInfo() != CurrentActor.Get())
+	{
+		return;
+	}
+	GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn,
+		GetDefault<USGBattleSettings>()->TurnGapSeconds, false);
+}
+
+void USGBattleSubsystem::EndTurn()
+{
+	CurrentActor.Reset();
+	TurnState = ESGTurnState::None;
+	NextTurn();
+}
+
+bool USGBattleSubsystem::CheckBattleOver()
+{
+	if (TurnState == ESGTurnState::Victory || TurnState == ESGTurnState::GameOver)
+	{
+		return true;
+	}
+
+	const ASGHeroCharacter* Hero = GetHero();
+	if (!Hero || Hero->IsDead())
+	{
+		TurnState = ESGTurnState::GameOver;
+		MenuIndex = 0;
+		ShowMessage(LOCTEXT("Defeated", "DEFEATED"));
+		UE_LOG(LogSG, Log, TEXT("Battle LOST (round %d)"), Round);
+		return true;
+	}
+
+	if (GetLivingEnemies().Num() == 0)
+	{
+		TurnState = ESGTurnState::Victory;
+		ShowMessage(LOCTEXT("Victory", "VICTORY"));
+		UE_LOG(LogSG, Log, TEXT("Battle WON (round %d)"), Round);
+		// The beast sinks back into the shadow before the screen covers (at least VictoryHoldSeconds).
+		float DismissSeconds = 0.0f;
+		if (ASGBeastActor* Beast = Hero->GetBeast())
+		{
+			DismissSeconds = Beast->Dismiss();
+		}
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::FinishBattle,
+			FMath::Max(GetDefault<USGBattleSettings>()->VictoryHoldSeconds, DismissSeconds), false);
+		return true;
+	}
+	return false;
+}
+
+void USGBattleSubsystem::HandleHealthChanged(const FOnAttributeChangeData& Change)
+{
+	// Only react to GameplayEffects (damage, healing). Initialization writes base values directly and
+	// has no effect data, so it doesn't spam "takes 0 damage" at battle start.
+	if (!Change.GEModData)
+	{
+		return;
+	}
+	ASGCombatUnit* Victim = Cast<ASGCombatUnit>(Change.GEModData->Target.GetAvatarActor());
+	if (!Victim)
+	{
+		return;
+	}
+
+	const float Delta = Change.NewValue - Change.OldValue;
+	const bool bCritical = Change.GEModData->EffectSpec.GetSetByCallerMagnitude(SGTags::Data_Critical, false, 0.0f) > 0.0f;
+	const ASGCombatUnit* Attacker = CurrentActor.Get();
+
+	FText Message = FText::Format(LOCTEXT("Hit", "{0} hits {1} for {2}{3}"),
+		Attacker ? Attacker->GetUnitDisplayName() : FText::GetEmpty(), Victim->GetUnitDisplayName(),
+		FText::AsNumber(FMath::RoundToInt(-Delta)), bCritical ? LOCTEXT("Crit", "  CRITICAL!") : FText::GetEmpty());
+	UE_LOG(LogSG, Log, TEXT("%s (HP %.0f -> %.0f)"), *Message.ToString(), Change.OldValue, Change.NewValue);
+
+	if (Change.NewValue <= 0.0f && !Victim->IsDead())
+	{
+		Victim->MarkDead();
+		Message = FText::Format(LOCTEXT("Down", "{0} - {1} is down!"), Message, Victim->GetUnitDisplayName());
+		UE_LOG(LogSG, Log, TEXT("%s is down"), *Victim->GetName());
+	}
+	ShowMessage(Message);
+}
+
+// =============================================================================================
+// Player input
+// =============================================================================================
+
+void USGBattleSubsystem::HandleConfirm()
+{
+	switch (TurnState)
+	{
+	case ESGTurnState::AwaitingCommand:
+		if (MenuIndex == AttackActionIndex)
+		{
+			TurnState = ESGTurnState::SelectingTarget;
+			TargetIndex = 0;
+			ShowMessage(LOCTEXT("PickTarget", "Choose a target"));
+		}
+		else
+		{
+			ShowMessage(FText::Format(LOCTEXT("Locked", "{0} isn't available yet"), ActionLabels[MenuIndex]));
+		}
+		break;
+
+	case ESGTurnState::SelectingTarget:
+	{
+		const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
+		if (Targets.IsValidIndex(TargetIndex) && CurrentActor.IsValid())
+		{
+			ExecuteAttack(CurrentActor.Get(), Targets[TargetIndex]);
+		}
+		break;
+	}
+
+	case ESGTurnState::GameOver:
+		if (MenuIndex == 0)
+		{
+			RetryBattle();
+		}
+		else
+		{
+			UKismetSystemLibrary::QuitGame(GetWorld(), ActivePlayer.Get(), EQuitPreference::Quit, false);
+		}
+		break;
+
+	default:
+		break;
+	}
+}
+
+void USGBattleSubsystem::HandleCancel()
+{
+	if (TurnState == ESGTurnState::SelectingTarget)
+	{
+		TurnState = ESGTurnState::AwaitingCommand;
+		ShowMessage(LOCTEXT("YourTurnAgain", "Your turn"));
+	}
+}
+
+void USGBattleSubsystem::HandleNavigate(const FVector2D& Direction)
+{
+	const int32 VerticalStep = Direction.Y > NavigateThreshold ? -1 : (Direction.Y < -NavigateThreshold ? 1 : 0); // up = previous entry
+	const int32 HorizontalStep = Direction.X > NavigateThreshold ? 1 : (Direction.X < -NavigateThreshold ? -1 : 0);
+
+	switch (TurnState)
+	{
+	case ESGTurnState::AwaitingCommand:
+		MenuIndex = Wrap(MenuIndex + VerticalStep, NumActions);
+		break;
+	case ESGTurnState::SelectingTarget:
+		TargetIndex = Wrap(TargetIndex + (HorizontalStep != 0 ? HorizontalStep : VerticalStep), GetLivingEnemies().Num());
+		break;
+	case ESGTurnState::GameOver:
+		MenuIndex = Wrap(MenuIndex + VerticalStep, NumGameOverOptions);
+		break;
+	default:
+		return;
+	}
+	RefreshHUD();
+}
+
+// =============================================================================================
+// Staging
+// =============================================================================================
+
+ASGBattleArena* USGBattleSubsystem::FindArenaInStage() const
+{
+	const ULevel* StageLevel = StageStreaming ? StageStreaming->GetLoadedLevel() : nullptr;
+	if (!StageLevel)
+	{
+		return nullptr;
+	}
+	for (AActor* Actor : StageLevel->Actors)
+	{
+		if (ASGBattleArena* Arena = Cast<ASGBattleArena>(Actor))
+		{
+			return Arena;
+		}
+	}
+	return nullptr;
+}
+
+void USGBattleSubsystem::StageUnits(ASGBattleArena* Arena)
+{
+	ASGPlayerController* Player = ActivePlayer.Get();
+	ASGEncounter* Encounter = ActiveEncounter.Get();
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Player || !Encounter || !Hero)
+	{
+		return;
+	}
+
+	// The free-roam enemy steps aside while we're away (it is marked defeated on a win).
+	Encounter->SetActorHiddenInGame(true);
+	Encounter->SetActorEnableCollision(false);
+
+	PlaceUnitOnSpot(Hero, Arena->GetHeroSpot());
+	Player->SetControlRotation(Arena->GetHeroSpot().Rotator());
+	Combatants.Reset();
+	Combatants.Add(Hero);
+
+	const USGBattleFormation* Formation = Encounter->GetFormation();
+	for (const FSGFormationSlot& Slot : Formation->Enemies)
+	{
+		FTransform Spot;
+		if (!Arena->GetEnemySpot(Slot.ArenaSlot, Spot))
+		{
+			UE_LOG(LogSG, Warning, TEXT("Arena %s has no position for ArenaSlot %d; enemy skipped."), *Arena->GetName(), Slot.ArenaSlot);
+			continue;
+		}
+		SpawnEnemy(Slot, Spot);
+	}
+	if (Formation->bHasBoss)
+	{
+		SpawnEnemy(Formation->Boss, Arena->GetBossSpot());
+	}
+	for (ASGEnemyUnit* Enemy : SpawnedEnemies)
+	{
+		Combatants.Add(Enemy);
+	}
+
+	// Camera: cut (the screen is covered) to the arena camera and layer the battle sway on top.
+	Player->SetViewTarget(Arena);
+	if (!ActiveCameraModifier.IsValid())
+	{
+		if (UClass* ModifierClass = GetDefault<USGBattleSettings>()->BattleCameraModifierClass.LoadSynchronous())
+		{
+			if (Player->PlayerCameraManager)
+			{
+				ActiveCameraModifier = Player->PlayerCameraManager->AddNewCameraModifier(ModifierClass);
+			}
+		}
+	}
+}
+
+void USGBattleSubsystem::SpawnEnemy(const FSGFormationSlot& Slot, const FTransform& Spot)
+{
+	if (!Slot.Enemy)
+	{
+		return;
+	}
+
+	UClass* UnitClass = GetDefault<USGBattleSettings>()->EnemyUnitClass.LoadSynchronous();
+	if (!UnitClass)
+	{
+		UnitClass = ASGEnemyUnit::StaticClass();
+	}
+
+	FActorSpawnParameters Params;
+	// Spots are authored; never let collision with the stage cancel or nudge a spawn.
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ASGEnemyUnit* Unit = GetWorld()->SpawnActor<ASGEnemyUnit>(UnitClass, Spot, Params);
+	if (!Unit)
+	{
+		return;
+	}
+
+	Unit->InitFromDefinition(Slot.Enemy, Slot.Level);
+	PlaceUnitOnSpot(Unit, Spot);
+	SpawnedEnemies.Add(Unit);
+}
+
+void USGBattleSubsystem::DestroyEnemies()
+{
+	for (ASGEnemyUnit* Unit : SpawnedEnemies)
+	{
+		if (Unit)
+		{
+			Unit->Destroy();
+		}
+	}
+	SpawnedEnemies.Reset();
+}
+
+void USGBattleSubsystem::BindCombatants()
+{
+	for (ASGCombatUnit* Unit : Combatants)
+	{
+		if (UAbilitySystemComponent* ASC = Unit ? Unit->GetAbilitySystemComponent() : nullptr)
+		{
+			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetHealthAttribute()).AddUObject(this, &USGBattleSubsystem::HandleHealthChanged);
+			ASC->AbilityEndedCallbacks.AddUObject(this, &USGBattleSubsystem::HandleAbilityEnded);
+		}
+	}
+}
+
+void USGBattleSubsystem::UnbindCombatants()
+{
+	for (ASGCombatUnit* Unit : Combatants)
+	{
+		if (UAbilitySystemComponent* ASC = Unit ? Unit->GetAbilitySystemComponent() : nullptr)
+		{
+			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetHealthAttribute()).RemoveAll(this);
+			ASC->AbilityEndedCallbacks.RemoveAll(this);
+		}
+	}
+}
+
+void USGBattleSubsystem::PlaceUnitOnSpot(ASGCombatUnit* Unit, const FTransform& Spot)
+{
+	const float HalfHeight = Unit->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Location = Spot.GetLocation() + FVector(0.0, 0.0, HalfHeight);
+	Unit->SetActorLocationAndRotation(Location, Spot.Rotator(), /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+// =============================================================================================
+// UI
+// =============================================================================================
+
+void USGBattleSubsystem::CreateHUD()
+{
+	if (HUD || !ActivePlayer.IsValid())
+	{
+		return;
+	}
+	UClass* HUDClass = GetDefault<USGBattleSettings>()->BattleHUDClass.LoadSynchronous();
+	HUD = CreateWidget<USGBattleHUD>(ActivePlayer.Get(), HUDClass ? HUDClass : USGBattleHUD::StaticClass());
+	if (HUD)
+	{
+		HUD->AddToViewport();
+	}
+}
+
+void USGBattleSubsystem::DestroyHUD()
+{
+	if (HUD)
+	{
+		HUD->RemoveFromParent();
+		HUD = nullptr;
+	}
+}
+
+void USGBattleSubsystem::ShowMessage(const FText& Message)
+{
+	LastMessage = Message;
+	RefreshHUD();
+}
+
+void USGBattleSubsystem::RefreshHUD()
+{
+	if (!HUD)
+	{
+		return;
+	}
+
+	// Turn order: who acts now, then who is still to act this round.
+	FString Order = FString::Printf(TEXT("Round %d    "), Round);
+	if (const ASGCombatUnit* Current = CurrentActor.Get())
+	{
+		Order += FString::Printf(TEXT("[ %s ]"), *Current->GetUnitDisplayName().ToString());
+	}
+	for (const TWeakObjectPtr<ASGCombatUnit>& Next : TurnQueue)
+	{
+		if (Next.IsValid() && !Next->IsDead())
+		{
+			Order += FString::Printf(TEXT("  >  %s"), *Next->GetUnitDisplayName().ToString());
+		}
+	}
+	HUD->SetTurnOrder(FText::FromString(Order));
+	HUD->SetMessage(LastMessage);
+
+	if (const ASGHeroCharacter* Hero = GetHero())
+	{
+		const USGAttributeSet* A = Hero->GetAttributes();
+		HUD->SetHeroStatus(Hero->GetUnitDisplayName(), A->GetHealth(), A->GetMaxHealth(), A->GetSpirit(), A->GetMaxSpirit());
+	}
+
+	// Enemy list, with the target marker while choosing.
+	const TArray<ASGEnemyUnit*> Living = GetLivingEnemies();
+	const ASGEnemyUnit* Targeted = (TurnState == ESGTurnState::SelectingTarget && Living.IsValidIndex(TargetIndex)) ? Living[TargetIndex] : nullptr;
+	FString Enemies;
+	for (const ASGEnemyUnit* Enemy : SpawnedEnemies)
+	{
+		if (!Enemy)
+		{
+			continue;
+		}
+		const USGAttributeSet* A = Enemy->GetAttributes();
+		Enemies += FString::Printf(TEXT("%s%s Lv%d   %s\n"),
+			Enemy == Targeted ? TEXT(">  ") : TEXT("    "),
+			*Enemy->GetUnitDisplayName().ToString(), Enemy->GetUnitLevel(),
+			Enemy->IsDead() ? TEXT("down") : *FString::Printf(TEXT("HP %.0f/%.0f"), A->GetHealth(), A->GetMaxHealth()));
+	}
+	HUD->SetEnemyList(FText::FromString(Enemies.TrimEnd()));
+
+	// Menu for the current state.
+	TArray<FSGMenuEntry> Entries;
+	FText Title;
+	if (TurnState == ESGTurnState::AwaitingCommand)
+	{
+		Title = LOCTEXT("Actions", "Actions");
+		for (int32 Index = 0; Index < NumActions; ++Index)
+		{
+			Entries.Add(MakeEntry(ActionLabels[Index], Index == AttackActionIndex));
+		}
+		HUD->SetMenu(Title, Entries, MenuIndex);
+	}
+	else if (TurnState == ESGTurnState::SelectingTarget)
+	{
+		HUD->SetMenu(LOCTEXT("TargetHelp", "Left / Right: target     Confirm: attack     Cancel: back"),
+			{ MakeEntry(LOCTEXT("Attack", "Attack"), true) }, 0);
+	}
+	else if (TurnState == ESGTurnState::GameOver)
+	{
+		for (int32 Index = 0; Index < NumGameOverOptions; ++Index)
+		{
+			Entries.Add(MakeEntry(GameOverLabels[Index], true));
+		}
+		HUD->SetMenu(LOCTEXT("GameOver", "Game Over"), Entries, MenuIndex);
+	}
+	else
+	{
+		HUD->SetMenu(FText::GetEmpty(), TArray<FSGMenuEntry>(), -1);
+	}
+}
+
+#undef LOCTEXT_NAMESPACE
