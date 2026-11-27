@@ -1,13 +1,38 @@
+# Unreal generated folders
 Binaries/
 Intermediate/
 Saved/
 DerivedDataCache/
 Plugins/*/Binaries/
 Plugins/*/Intermediate/
+
+# IDE / generated solution files (regenerate from the .uproject)
 .vs/
 .idea/
 *.sln
+*.slnx
 *.suo
 *.VC.db
 *.opensdf
 *.sdf
+UpgradeLog*.htm
+
+# Marketplace / Fab packs: re-downloadable and never edited in place (duplicate into
+# /Content/_SG/ first). Reinstall list lives in docs/ASSET_INVENTORY.md.
+Content/AbsorbtionFX/
+Content/FreeAnimationLibrary/
+Content/FXVarietyPack/
+Content/Mixed_Magic_VFX_Pack/
+Content/ModularSciFiStation/
+Content/ParagonMinions/
+Content/ParagonRampage/
+Content/RPGEnvironmentVFX/
+Content/Scrapopolis/
+Content/SF_Shrine_V5/
+Content/SplineEffect2/
+Content/Stone_Golem/
+Content/Vefects/
+
+# Local tool files
+.claude/settings.local.json
+install.cmd
