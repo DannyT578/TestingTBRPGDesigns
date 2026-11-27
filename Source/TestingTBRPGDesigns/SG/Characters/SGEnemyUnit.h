@@ -40,6 +40,17 @@ public:
 	virtual void PlayDeath() override;
 	virtual UAnimMontage* GetAttackMontage() const override;
 
+	/** Picks this turn's attack by weight from the current phase's list (M7). Returns its name. */
+	FText ChooseAttack();
+
+	/**
+	 * Boss phases (M7): enters the next phase if health has fallen to its threshold.
+	 * Returns the phase's announcement, or empty if nothing changed.
+	 */
+	FText TryEnterNextPhase();
+
+	bool IsBoss() const;
+
 private:
 	/** Plays a one-shot clip, then returns to the idle loop (unless dead). Returns the clip length. */
 	float PlayOneShot(UAnimationAsset* Animation);
@@ -54,4 +65,7 @@ private:
 
 	int32 UnitLevel = 1;
 	FTimerHandle IdleTimer;
+
+	int32 PhaseIndex = INDEX_NONE; // INDEX_NONE = base form
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> ChosenAttack;
 };

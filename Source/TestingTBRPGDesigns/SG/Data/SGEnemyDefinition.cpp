@@ -1,5 +1,7 @@
 #include "SG/Data/SGEnemyDefinition.h"
 
+#include "Materials/MaterialInterface.h"
+
 #include "Animation/AnimationAsset.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -13,6 +15,14 @@ void USGEnemyDefinition::ApplyToMesh(USkeletalMeshComponent* MeshComponent) cons
 
 	MeshComponent->SetSkeletalMeshAsset(Mesh);
 	MeshComponent->SetRelativeTransform(MeshOffset);
+	// Reskins: free-roam encounters and battle units both come through here, so they match.
+	for (int32 Index = 0; Index < MaterialOverrides.Num(); ++Index)
+	{
+		if (MaterialOverrides[Index])
+		{
+			MeshComponent->SetMaterial(Index, MaterialOverrides[Index]);
+		}
+	}
 
 	if (AnimClass)
 	{

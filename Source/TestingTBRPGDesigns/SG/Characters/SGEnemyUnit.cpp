@@ -7,6 +7,12 @@
 #include "TimerManager.h"
 #include "SG/Animation/SGClipAnimInstance.h"
 #include "SG/Data/SGEnemyDefinition.h"
+#include "AbilitySystemComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "SG/Abilities/SGAttributeSet.h"
+#include "SG/Abilities/SGStatEffects.h"
+#include "SG/Core/SGGameplayTags.h"
+#include "SG/Core/SGLog.h"
 
 ASGEnemyUnit::ASGEnemyUnit()
 {
@@ -62,7 +68,104 @@ void ASGEnemyUnit::BeginAttackPresentation(AActor* Target, float& OutImpactSecon
 UAnimMontage* ASGEnemyUnit::GetAttackMontage() const
 {
 	// Montages need the clip player's slot (or an Anim Blueprint with one); every minion has the clip player.
+	if (ChosenAttack)
+	{
+		return ChosenAttack;
+	}
 	return Definition ? Definition->AttackMontage.Get() : nullptr;
+}
+
+bool ASGEnemyUnit::IsBoss() const
+{
+	return Definition && Definition->Phases.Num() > 0;
+}
+
+FText ASGEnemyUnit::ChooseAttack()
+{
+	ChosenAttack = nullptr;
+	if (!Definition)
+	{
+		return FText::GetEmpty();
+	}
+	// The latest phase that brought its own list wins, else the base list.
+	const TArray<FSGEnemyAttack>* List = &Definition->Attacks;
+	for (int32 Index = 0; Index <= PhaseIndex && Definition->Phases.IsValidIndex(Index); ++Index)
+	{
+		if (Definition->Phases[Index].Attacks.Num() > 0)
+		{
+			List = &Definition->Phases[Index].Attacks;
+		}
+	}
+	float Total = 0.0f;
+	for (const FSGEnemyAttack& Attack : *List)
+	{
+		Total += Attack.Montage ? Attack.Weight : 0.0f;
+	}
+	float Roll = FMath::FRand() * Total;
+	for (const FSGEnemyAttack& Attack : *List)
+	{
+		if (!Attack.Montage || Attack.Weight <= 0.0f)
+		{
+			continue;
+		}
+		Roll -= Attack.Weight;
+		if (Roll <= 0.0f)
+		{
+			ChosenAttack = Attack.Montage;
+			return Attack.Name;
+		}
+	}
+	return FText::GetEmpty(); // no list: the definition's single AttackMontage
+}
+
+FText ASGEnemyUnit::TryEnterNextPhase()
+{
+	if (!Definition || IsDead() || !Definition->Phases.IsValidIndex(PhaseIndex + 1))
+	{
+		return FText::GetEmpty();
+	}
+	const FSGBossPhase& Phase = Definition->Phases[PhaseIndex + 1];
+	const USGAttributeSet* A = GetAttributes();
+	if (!A || A->GetHealth() > A->GetMaxHealth() * Phase.HealthBelow)
+	{
+		return FText::GetEmpty();
+	}
+	++PhaseIndex;
+
+	for (int32 Index = 0; Index < Phase.Materials.Num(); ++Index)
+	{
+		if (Phase.Materials[Index])
+		{
+			GetMesh()->SetMaterial(Index, Phase.Materials[Index]);
+		}
+	}
+	// Stronger for the rest of the fight: infinite buffs (removed with the unit).
+	auto ApplyBonus = [this](TSubclassOf<UGameplayEffect> Effect, float Amount)
+	{
+		if (Amount == 0.0f)
+		{
+			return;
+		}
+		FGameplayEffectSpecHandle Spec = AbilitySystem->MakeOutgoingSpec(Effect, 1.0f, AbilitySystem->MakeEffectContext());
+		if (Spec.IsValid())
+		{
+			Spec.Data->SetSetByCallerMagnitude(SGTags::Data_BuffMagnitude, Amount);
+			AbilitySystem->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+		}
+	};
+	ApplyBonus(USGBuffAttackEffect::StaticClass(), Phase.AttackBonus);
+	ApplyBonus(USGBuffSpeedEffect::StaticClass(), Phase.SpeedBonus);
+	if (Phase.TransitionAnimation)
+	{
+		PlayOneShot(Phase.TransitionAnimation);
+	}
+	if (Phase.TransitionEffect)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Phase.TransitionEffect,
+			GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
+	}
+	UE_LOG(LogSG, Log, TEXT("%s enters phase %d (%.0f%% HP)"), *GetName(), PhaseIndex + 2, Phase.HealthBelow * 100.0f);
+	return Phase.Announcement;
 }
 
 void ASGEnemyUnit::EndAttackPresentation()

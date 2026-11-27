@@ -18,6 +18,7 @@
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Characters/SGCombatUnit.h"
 #include "SG/Combat/SGReactionComponent.h"
+#include "SG/Combat/SGImpactFeedback.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "SG/Data/SGEnemyDefinition.h"
 #include "SG/Progression/SGSkillDefinition.h"
@@ -534,9 +535,14 @@ void USGBattleSubsystem::EnemyAct()
 	}
 	// Enemy "AI" for the slice: there is only one player unit, so always attack it.
 	// M7 replaces this with a weighted choice from the enemy definition.
+	// M7: each enemy picks one of its attacks (each with its own parry rhythm).
+	ASGEnemyUnit* EnemyUnit = Cast<ASGEnemyUnit>(Enemy);
+	const FText AttackName = EnemyUnit ? EnemyUnit->ChooseAttack() : FText::GetEmpty();
 	if (Enemy->GetAttackMontage())
 	{
-		ShowMessage(FText::Format(LOCTEXT("EnemyAttacks", "{0} attacks!     Parry: F / RB"), Enemy->GetUnitDisplayName()));
+		ShowMessage(AttackName.IsEmpty()
+			? FText::Format(LOCTEXT("EnemyAttacks", "{0} attacks!     Parry: F / RB"), Enemy->GetUnitDisplayName())
+			: FText::Format(LOCTEXT("EnemyAttacksNamed", "{0} - {1}!     Parry: F / RB"), Enemy->GetUnitDisplayName(), AttackName));
 	}
 	ExecuteAttack(Enemy, Hero);
 }
@@ -814,6 +820,27 @@ void USGBattleSubsystem::HandleHealthChanged(const FOnAttributeChangeData& Chang
 		Message = FText::Format(LOCTEXT("GradedHit", "{0}   {1}"), PendingGradeLabel, Message);
 	}
 	UE_LOG(LogSG, Log, TEXT("%s (HP %.0f -> %.0f)"), *Message.ToString(), Change.OldValue, Change.NewValue);
+
+	// Boss phase change (M7): announced after the hit's own message has been read.
+	if (ASGEnemyUnit* Enemy = Cast<ASGEnemyUnit>(Victim); Enemy && Change.NewValue > 0.0f)
+	{
+		const FText Announcement = Enemy->TryEnterNextPhase();
+		if (!Announcement.IsEmpty())
+		{
+			FTimerHandle PhaseTimer;
+			const TWeakObjectPtr<ASGEnemyUnit> WeakEnemy = Enemy;
+			GetWorld()->GetTimerManager().SetTimer(PhaseTimer, FTimerDelegate::CreateWeakLambda(this, [this, Announcement, WeakEnemy]()
+			{
+				ShowMessage(Announcement);
+				if (HUD && WeakEnemy.IsValid())
+				{
+					HUD->ShowPopup(LOCTEXT("PhaseTwo", "IT AWAKENS"), FLinearColor(1.0f, 0.2f, 0.1f), WeakEnemy.Get());
+				}
+			}), 0.9f, false);
+			TArray<AActor*> Shaken;
+			SGImpactFeedback::Play(this, Shaken, 0.0f, 2.5f, 0.6f);
+		}
+	}
 
 	if (Change.NewValue <= 0.0f && !Victim->IsDead())
 	{
@@ -1173,8 +1200,9 @@ void USGBattleSubsystem::PlayAutoTurn()
 		{
 			continue;
 		}
-		const bool bHeal = Skill->Effect == ESGSkillEffect::Heal && HealthShare < 0.5f;
-		const bool bBuff = Skill->Effect == ESGSkillEffect::Buff && Round == 1;
+		const bool bHeal = Skill->Effect == ESGSkillEffect::Heal && HealthShare < 0.6f;
+		const bool bBuff = Skill->Effect == ESGSkillEffect::Buff
+			&& !TimedBuffs.ContainsByPredicate([Hero](const FSGTimedBuff& B) { return B.Owner.Get() == Hero; });
 		const bool bStrike = Skill->Effect == ESGSkillEffect::Damage && Round % 2 == 0;
 		if (bHeal || bBuff || bStrike)
 		{

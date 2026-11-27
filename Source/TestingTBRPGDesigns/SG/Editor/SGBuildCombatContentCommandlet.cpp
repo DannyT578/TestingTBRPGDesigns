@@ -48,7 +48,8 @@ namespace
 
 	// A hit is either a melee blow (a reaction window ending at the impact) or a SHOT (a fire-projectile
 	// notify at the impact frame; the projectile then times the parry window itself).
-	struct FComboHit { const TCHAR* Clip; float DamageScale; bool bProjectile = false; };
+	// PlayRate < 1 slows a clip (a longer wind-up = a later, harder-to-read hit); > 1 speeds it up.
+	struct FComboHit { const TCHAR* Clip; float DamageScale; bool bProjectile = false; float PlayRate = 1.0f; };
 	struct FComboSpec { const TCHAR* Enemy; const TCHAR* Montage; TArray<FComboHit> Hits; };
 
 	// One combo per enemy type, each with its own rhythm (M7 makes these per-definition data).
@@ -62,6 +63,12 @@ namespace
 			{ TEXT("DA_Enemy_MeleeMinion"),  TEXT("AM_SG_Melee_Combo"),  { { TEXT("Melee/Attack_A"), 0.6f }, { TEXT("Melee/Attack_B"), 0.6f } } },
 			{ TEXT("DA_Enemy_RangedMinion"), TEXT("AM_SG_Ranged_Shot"),  { { TEXT("Ranged/Fire_A"), 1.0f, true } } },
 			{ TEXT("DA_Enemy_SuperMinion"),  TEXT("AM_SG_Super_Combo"),  { { TEXT("Super/Attack_A_Dusk"), 0.5f }, { TEXT("Super/Attack_B_Dusk"), 0.5f }, { TEXT("Super/Attack_C_Dusk"), 0.7f } } },
+			// M7 rhythms (assigned to enemies through their Attacks lists, not here: Enemy = null).
+			{ nullptr, TEXT("AM_SG_Lancer_Feint"),   { { TEXT("Melee/Attack_C"), 0.5f }, { TEXT("Melee/Attack_A_SetA"), 0.4f, false, 1.3f }, { TEXT("Melee/Attack_D"), 0.9f, false, 0.55f } } },
+			{ nullptr, TEXT("AM_SG_Slinger_Volley"), { { TEXT("Ranged/Fire_A_1"), 0.6f, true, 1.4f }, { TEXT("Ranged/Fire_A_2"), 0.6f, true, 1.4f } } },
+			{ nullptr, TEXT("AM_SG_Bulwark_Slam"),   { { TEXT("Siege/MeleeAttack_A"), 1.2f } } },
+			{ nullptr, TEXT("AM_SG_Boss_Combo"),     { { TEXT("Super/Attack_D_Dusk"), 0.4f }, { TEXT("Super/Attack_E_Dusk"), 0.4f }, { TEXT("Super/Attack_F_Dusk"), 0.4f }, { TEXT("Super/Attack_G_Dusk"), 0.7f, false, 0.7f } } },
+			{ nullptr, TEXT("AM_SG_Boss_Fury"),      { { TEXT("Super/Attack_A_Dusk"), 0.35f, false, 1.3f }, { TEXT("Super/Attack_B_Dusk"), 0.35f, false, 1.3f }, { TEXT("Super/Attack_C_Dusk"), 0.35f, false, 1.3f }, { TEXT("Super/Attack_E_Dusk"), 0.35f, false, 1.4f }, { TEXT("Super/Attack_G_Dusk"), 0.8f, false, 0.8f } } },
 		};
 	}
 
@@ -262,18 +269,21 @@ namespace
 			FAnimSegment Segment;
 			Segment.SetAnimReference(Clip, /*bInitialize*/ true);
 			Segment.StartPos = Cursor;
+			Segment.AnimPlayRate = Hit.PlayRate;
 			if (!bLast)
 			{
 				// Cut the recovery so the next blow follows quickly: that is what makes it a combo.
-				Segment.AnimEndTime = FMath::Min(Segment.AnimEndTime, Impact + TailSeconds);
+				Segment.AnimEndTime = FMath::Min(Segment.AnimEndTime, Impact + TailSeconds * Hit.PlayRate);
 			}
 			Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Add(Segment);
 
+			// Clip time -> montage time: divided by the play rate.
+			const float ImpactAt = Cursor + Impact / Hit.PlayRate;
 			// A shot is fired at the impact frame (duration unused); a blow's window ends there.
-			const float WindowStart = Hit.bProjectile ? Cursor + Impact : FMath::Max(Cursor + Impact - WindowSeconds, Cursor);
-			Windows.Add({ WindowStart, Cursor + Impact - WindowStart, Index + 1, Hit.DamageScale, Hit.bProjectile });
+			const float WindowStart = Hit.bProjectile ? ImpactAt : FMath::Max(ImpactAt - WindowSeconds, Cursor);
+			Windows.Add({ WindowStart, ImpactAt - WindowStart, Index + 1, Hit.DamageScale, Hit.bProjectile });
 			UE_LOG(LogSG, Display, TEXT("  %s hit %d: %s, impact %.2fs into the clip (%s), window %.2f-%.2fs"),
-				Combo.Montage, Index + 1, Hit.Clip, Impact, *Bone.ToString(), WindowStart, Cursor + Impact);
+				Combo.Montage, Index + 1, Hit.Clip, Impact, *Bone.ToString(), WindowStart, ImpactAt);
 			Cursor += Segment.GetLength();
 		}
 
@@ -429,7 +439,7 @@ int32 USGBuildCombatContentCommandlet::Main(const FString& Params)
 			continue;
 		}
 		UAnimMontage* Montage = BuildMontage(Combo, bForce, Orb);
-		USGEnemyDefinition* Enemy = LoadAsset<USGEnemyDefinition>(FString(EnemyDir) + Combo.Enemy);
+		USGEnemyDefinition* Enemy = Combo.Enemy ? LoadAsset<USGEnemyDefinition>(FString(EnemyDir) + Combo.Enemy) : nullptr;
 		if (Montage && Enemy && Enemy->AttackMontage != Montage)
 		{
 			Enemy->AttackMontage = Montage;
