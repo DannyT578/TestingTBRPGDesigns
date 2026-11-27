@@ -46,6 +46,17 @@ void ASGPlayerController::SetupInputComponent()
 	}
 	if (CancelAction)   { Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleCancel); }
 	if (NavigateAction) { Input->BindAction(NavigateAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleNavigate); }
+
+	// Started: the press itself is the timing. Reacting on release would add the hold time as lag.
+	for (const FSGReactionInput& Reaction : ReactionInputs)
+	{
+		if (Reaction.Action && Reaction.ReactionType.IsValid())
+		{
+			const FGameplayTag Type = Reaction.ReactionType;
+			Input->BindActionValueLambda(Reaction.Action, ETriggerEvent::Started,
+				[this, Type](const FInputActionValue&) { HandleReaction(Type); });
+		}
+	}
 }
 
 void ASGPlayerController::HandleConfirm()
@@ -61,6 +72,14 @@ void ASGPlayerController::HandleConfirmReleased()
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
 		Battle->HandleConfirmReleased();
+	}
+}
+
+void ASGPlayerController::HandleReaction(FGameplayTag ReactionType)
+{
+	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
+	{
+		Battle->HandleReaction(ReactionType);
 	}
 }
 

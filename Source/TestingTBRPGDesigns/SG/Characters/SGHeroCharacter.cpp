@@ -1,5 +1,6 @@
 #include "SG/Characters/SGHeroCharacter.h"
 
+#include "AbilitySystemComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
@@ -10,6 +11,8 @@
 #include "InputAction.h"
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Combat/SGAimRingConfig.h"
+#include "SG/Combat/SGReactionComponent.h"
+#include "SG/Core/SGGameplayTags.h"
 #include "SG/Core/SGLog.h"
 
 ASGHeroCharacter::ASGHeroCharacter()
@@ -48,6 +51,8 @@ ASGHeroCharacter::ASGHeroCharacter()
 	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false; // the boom already rotates; don't rotate twice
+
+	Reactions = CreateDefaultSubobject<USGReactionComponent>(TEXT("Reactions"));
 }
 
 void ASGHeroCharacter::BeginPlay()
@@ -71,6 +76,26 @@ void ASGHeroCharacter::BeginPlay()
 	else
 	{
 		UE_LOG(LogSG, Warning, TEXT("%s has no BeastClass: battles will run without a beast."), *GetName());
+	}
+
+	Reactions->OnReaction.AddUObject(this, &ASGHeroCharacter::HandleReactionNotice);
+	Reactions->OnIncomingAttackEnded.AddUObject(this, &ASGHeroCharacter::HandleIncomingAttackEnded);
+}
+
+void ASGHeroCharacter::HandleReactionNotice(const FSGReactionNotice& Notice)
+{
+	// Only a parry is a block; a future dodge would move the hero instead.
+	if (Beast && Notice.Result == ESGReactionResult::Success && Notice.Type == SGTags::Reaction_Parry)
+	{
+		Beast->CoverBlock(Notice.Attacker.Get());
+	}
+}
+
+void ASGHeroCharacter::HandleIncomingAttackEnded(AActor* Attacker)
+{
+	if (Beast)
+	{
+		Beast->EndCover();
 	}
 }
 
@@ -142,6 +167,7 @@ void ASGHeroCharacter::PlayDeath()
 void ASGHeroCharacter::ResetToStartingStats()
 {
 	ClearDead();
+	AbilitySystem->SetLooseGameplayTagCount(SGTags::State_PerfectDefense, 0); // a retry starts clean
 	InitializeStats(BaseStats, StatGrowthPerLevel, StartingLevel);
 }
 

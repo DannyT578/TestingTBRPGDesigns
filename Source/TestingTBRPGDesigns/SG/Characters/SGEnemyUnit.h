@@ -38,6 +38,7 @@ public:
 	virtual void EndAttackPresentation() override;
 	virtual void PlayHitReaction() override;
 	virtual void PlayDeath() override;
+	virtual UAnimMontage* GetAttackMontage() const override;
 
 private:
 	/** Plays a one-shot clip, then returns to the idle loop (unless dead). Returns the clip length. */

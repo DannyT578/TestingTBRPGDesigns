@@ -79,7 +79,7 @@ Material looks (colours, ripple speed) are parameters and HLSL inside the three 
 ## Extending it
 - **Another beast:** a new Blueprint subclass of `ASGBeastActor` with its own mesh and clips, set as the hero's `BeastClass`. The shadow materials work on any mesh.
 - **Beast Skills (M6):** add methods like `JoinAttack` (for example `CoverHero` for the parry step-in) and call them from the skill abilities' presentation hooks.
-- **Parry cover (M5):** a `CoverHero()` that moves the beast between the hero and the attacker. The shadow link already follows wherever the beast goes.
+- **Parry cover (built in M5):** `CoverBlock(Attacker)` steps the beast `CoverDistance` in front of the hero toward the attacker (`CoverStepSeconds`) and plays `CoverAnimation` (placeholder: Rampage `KnockBack`) on every parried hit. `EndCover()` walks it home when the attack ends. The hero calls both from its reaction component's notices. See [Parry and Reactions](Parry_and_Reactions.md).
 - **Real animations:** the leap-over and cover animations are on the animation side track. When they exist, swap the clips here.
 
 ## Gotchas

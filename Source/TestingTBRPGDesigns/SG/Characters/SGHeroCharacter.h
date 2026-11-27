@@ -9,6 +9,8 @@ class UAnimSequenceBase;
 class UCameraComponent;
 class UInputAction;
 class USGAimRingConfig;
+class USGReactionComponent;
+struct FSGReactionNotice;
 class USpringArmComponent;
 struct FInputActionValue;
 
@@ -38,6 +40,9 @@ public:
 	/** The spirit beast bound to this hero (spawned hidden at BeginPlay; null if BeastClass is unset). */
 	UFUNCTION(BlueprintPure, Category = "Beast")
 	ASGBeastActor* GetBeast() const { return Beast; }
+
+	/** Parry and other reactions to enemy attack windows (M5). */
+	USGReactionComponent* GetReactions() const { return Reactions; }
 
 	// The beast joins the hero's actions: these forward to it (hero + beast are one unit).
 	virtual void BeginAttackPresentation(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds) override;
@@ -90,6 +95,10 @@ protected:
 	void Move(const FInputActionValue& Value);
 	void Look(const FInputActionValue& Value);
 
+	// Answers enemy reaction windows (parry). Its handlers and Perfect Defense tuning are edited on BP_SGHero.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
+	TObjectPtr<USGReactionComponent> Reactions;
+
 	// Camera boom: pulls toward the hero when something blocks the view.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<USpringArmComponent> CameraBoom;
@@ -124,5 +133,10 @@ private:
 	TObjectPtr<ASGBeastActor> Beast;
 
 	void ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity);
+
+	// The beast steps in front on a parry and goes back home after the attack (Bible: "the beast can
+	// step in front to block"). Bound to the reaction component's notices.
+	void HandleReactionNotice(const FSGReactionNotice& Notice);
+	void HandleIncomingAttackEnded(AActor* Attacker);
 	void MouseLook(const FInputActionValue& Value);
 };

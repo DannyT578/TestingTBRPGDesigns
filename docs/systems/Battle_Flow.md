@@ -68,6 +68,9 @@ sequenceDiagram
 - **Damage** (`USGDamageExecution`): `max(MinimumDamage, round((Attack − Defense × DefenseWeight) × (1 ± DamageVariance) × multiplier))`.
 - **Death:** Health reaches 0, then `MarkDead` adds the loose tag `State.Dead` (which blocks abilities) and plays the death clip, holding the last frame.
 - **Enemy clips** play through `USGClipAnimInstance` ([0006](../decisions/0006-clip-anim-instance.md)), so Paragon's additive hit reactions layer over the idle instead of failing.
+- **Enemy attacks with a montage (M5)** go through the montage path instead: one hit per reaction window, the hero may parry each. See [Parry and Reactions](Parry_and_Reactions.md).
+- **Perfect Defense (M5):** if `State.PerfectDefense` is on the hero when its turn starts, the subsystem removes it and sets `HeroBonusActions = 1`. `EndTurn` then puts the hero back at the front of the queue once (`[ Hero x2 ]` in the turn bar).
+- **Reaction input** (`HandleReaction`) only counts while an enemy is thinking or acting; it is ignored on the hero's own turn.
 
 ## Data and tuning
 
@@ -88,6 +91,7 @@ sequenceDiagram
 ## Controls (battle)
 Navigate: W/S, arrows, left stick. Confirm: Space, Enter, gamepad A. Cancel: Backspace, Esc, gamepad B.
 Attack → Left/Right picks the target (gold chevron over it) → Confirm → **hold Confirm, release when the rings meet** ([Aim Ring](Aim_Ring.md)). Cancel before pressing goes back to target choice. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*.
+Enemy turns: **Parry = F / gamepad RB**, pressed while the enemy's blow is coming ([Parry & Reactions](Parry_and_Reactions.md)). A press too early locks Parry out for 0.35 s.
 In the editor, **Esc stops Play-In-Editor**, so cancel with Backspace or B there.
 
 ## Extending it

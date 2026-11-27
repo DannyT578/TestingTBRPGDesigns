@@ -2,9 +2,23 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "GameplayTagContainer.h"
 #include "SGPlayerController.generated.h"
 
 class UInputMappingContext;
+
+/** A reaction button (M5): pressing Action answers reaction windows of ReactionType (e.g. IA_Parry -> Reaction.Parry). */
+USTRUCT(BlueprintType)
+struct FSGReactionInput
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<class UInputAction> Action = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (Categories = "Reaction"))
+	FGameplayTag ReactionType;
+};
 
 /** One Enhanced Input mapping context and the priority it is added with. */
 USTRUCT(BlueprintType)
@@ -64,6 +78,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Battle")
 	TObjectPtr<class UInputAction> NavigateAction;
 
+	// Reaction buttons during enemy attacks (M5). Data, not code, so a new reaction type (dodge) only
+	// needs its input action added here.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Battle")
+	TArray<FSGReactionInput> ReactionInputs;
+
 	// Contexts active while walking the dungeon (movement, camera, jump).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TArray<FSGInputContextEntry> ExplorationContexts;
@@ -77,6 +96,7 @@ private:
 	void HandleConfirmReleased();
 	void HandleCancel();
 	void HandleNavigate(const struct FInputActionValue& Value);
+	void HandleReaction(FGameplayTag ReactionType);
 
 	const TArray<FSGInputContextEntry>& ContextsFor(ESGPlayMode Mode) const;
 	void AddContexts(const TArray<FSGInputContextEntry>& Contexts);

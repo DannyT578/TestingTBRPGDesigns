@@ -34,5 +34,16 @@ public class TestingTBRPGDesigns : ModuleRules
 			// Slate/SlateCore are required by UMG.
 			"UMG", "Slate", "SlateCore",
 		});
+
+		// Editor-only tooling (SG/Editor: the combat content commandlet). Never linked into a packaged game.
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[]
+			{
+				"UnrealEd",                  // commandlet support, saving packages
+				"AnimationBlueprintLibrary", // notify tracks / notify states on montages, pose sampling
+				"AssetRegistry",
+			});
+		}
 	}
 }

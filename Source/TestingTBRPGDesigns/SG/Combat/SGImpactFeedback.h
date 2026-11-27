@@ -16,4 +16,7 @@ namespace SGImpactFeedback
 {
 	/** Plays Tuning's hitstop on Actors and its shake on the local player's battle camera. */
 	void Play(const UObject* WorldContext, const TArray<AActor*>& Actors, const FSGAimGradeTuning& Tuning);
+
+	/** Same, from raw values (parries and enemy hits have no aim grade). 0 = no hitstop / no shake. */
+	void Play(const UObject* WorldContext, const TArray<AActor*>& Actors, float HitstopSeconds, float ShakeAmplitude, float ShakeSeconds);
 }

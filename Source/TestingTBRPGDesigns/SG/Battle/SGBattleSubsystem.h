@@ -19,6 +19,7 @@ class USGAimRing;
 class USGBattleHUD;
 class USGBattleTransition;
 struct FOnAttributeChangeData;
+struct FSGReactionNotice;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGBattleEvent, ASGEncounter*, Encounter);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGTurnEvent, ASGCombatUnit*, Unit);
@@ -62,6 +63,10 @@ enum class ESGTurnState : uint8
  * Aim ring (M4): between the hero's target confirm and the Attack ability, the subsystem runs a
  * USGAimRing (input in, HUD out) and sends its result with the attack event. It is a TICKABLE world
  * subsystem only for that: the ring needs per-frame time, everything else runs on timers.
+ *
+ * Parry (M5): during an enemy's attack the player's reaction buttons go to the hero's USGReactionComponent
+ * (the attack ability and the montage's windows do the rest). The subsystem only shows the results and
+ * turns State.PerfectDefense into a doubled turn: the hero's next turn comes back once after it ends.
  */
 UCLASS()
 class TESTINGTBRPGDESIGNS_API USGBattleSubsystem : public UTickableWorldSubsystem
@@ -91,6 +96,8 @@ public:
 	void HandleConfirmReleased();
 	void HandleCancel();
 	void HandleNavigate(const FVector2D& Direction);
+	/** A reaction button (Parry) was pressed. Only counts while an enemy is acting. */
+	void HandleReaction(const FGameplayTag& ReactionType);
 
 	// Fires when the battle is visible and ready (after the reveal), not when it is requested.
 	UPROPERTY(BlueprintAssignable, Category = "Battle")
@@ -140,6 +147,11 @@ private:
 	bool CheckBattleOver();
 	void HandleAbilityEnded(UGameplayAbility* Ability);
 	void HandleHealthChanged(const FOnAttributeChangeData& Change);
+	void HandleSpiritChanged(const FOnAttributeChangeData& Change);
+
+	// ---- Reactions (M5) ----
+	void HandleReactionNotice(const FSGReactionNotice& Notice);
+	void HandleReactionWindowsChanged(bool bAnyOpen);
 
 	// ---- Staging helpers ----
 	void StageUnits(ASGBattleArena* Arena);
@@ -179,6 +191,9 @@ private:
 	UPROPERTY() TArray<TObjectPtr<ASGCombatUnit>> Combatants;
 	TArray<TWeakObjectPtr<ASGCombatUnit>> TurnQueue;
 	int32 Round = 0;
+	// Extra hero actions still owed this turn (Perfect Defense = 1). Each is a fresh hero turn right after.
+	int32 HeroBonusActions = 0;
+	bool bInBonusAction = false;
 	int32 MenuIndex = 0;
 	int32 TargetIndex = 0;
 	FText LastMessage;

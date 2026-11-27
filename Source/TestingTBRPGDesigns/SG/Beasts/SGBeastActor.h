@@ -77,6 +77,15 @@ public:
 	/** The hero (= the unit) was hit: the beast flinches. */
 	void PlayHitReaction();
 
+	/**
+	 * The hero parried (M5): the beast steps between the hero and Attacker and plays its block. Called
+	 * once per parried hit; the first call steps in, later ones replay the block from where it stands.
+	 */
+	void CoverBlock(AActor* Attacker);
+
+	/** The incoming attack is over: walk back to the home spot. */
+	void EndCover();
+
 	UFUNCTION(BlueprintPure, Category = "Beast")
 	ESGBeastState GetBeastState() const { return State; }
 
@@ -137,6 +146,24 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TObjectPtr<UAnimationAsset> HitReactAnimation;
+
+	// Played each time the beast blocks a parried blow. Placeholder (Rampage KnockBack) until a real
+	// parry/cover animation is made on the animation side track.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UAnimationAsset> CoverAnimation;
+
+	// ---- Cover (parry) ----
+
+	// How far in front of the hero, toward the attacker, the beast stands when it blocks.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cover", meta = (ClampMin = "0", Units = "cm"))
+	float CoverDistance = 140.0f;
+
+	// The step in: short, so the block reads as a reaction to the blow.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cover", meta = (ClampMin = "0.01", Units = "s"))
+	float CoverStepSeconds = 0.12f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cover", meta = (ClampMin = "0.01", Units = "s"))
+	float CoverReturnSeconds = 0.35f;
 
 	// ---- Summon / dismiss ----
 
@@ -213,11 +240,13 @@ protected:
 
 private:
 	enum class EAttackPhase : uint8 { None, Leaping, Striking, Returning };
+	enum class ECoverPhase : uint8 { None, Stepping, Holding, Returning };
 
 	void SetVisible(bool bVisible);
 	void UpdatePresentation(float Emergence);
 	void UpdateShadowLink(float FloorZ);
 	void UpdateAttack(float DeltaSeconds);
+	void UpdateCover(float DeltaSeconds);
 	float PlayOneShot(UAnimationAsset* Animation);
 	void ReturnToIdle();
 	FVector GetHeroFeet() const;
@@ -235,6 +264,13 @@ private:
 	float StrikeSeconds = 0.0f;
 	FVector LeapTarget = FVector::ZeroVector;
 	FRotator LeapRotation = FRotator::ZeroRotator;
+
+	ECoverPhase CoverPhase = ECoverPhase::None;
+	float CoverElapsed = 0.0f;
+	FVector CoverFrom = FVector::ZeroVector;
+	FRotator CoverFromRotation = FRotator::ZeroRotator;
+	FVector CoverSpot = FVector::ZeroVector;
+	FRotator CoverRotation = FRotator::ZeroRotator;
 
 	UPROPERTY() TObjectPtr<USGClipAnimInstance> ClipAnim;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> OverlayMID;

@@ -39,6 +39,13 @@ private:
 	int32 AdditiveSerial = INDEX_NONE;
 	float BlendInSeconds = 0.08f;
 	float BlendOutSeconds = 0.2f;
+
+	// Montage slot (M5): what an Anim Blueprint's Slot node does, so montages (and the notifies on
+	// them, such as reaction windows) play on units without an Anim Blueprint.
+	FGraphTraversalCounter SlotRegistrationCounter;
+	float SlotWeight = 0.0f;       // how much montage is showing (0 = only the base clip)
+	float SlotSourceWeight = 1.0f; // how much of the base clip shows underneath
+	float SlotTotalWeight = 0.0f;
 };
 
 /**
@@ -50,6 +57,14 @@ private:
  * packaged builds). The usual answer is an Animation Blueprint with a slot + Apply Additive node; this
  * does the same in ~100 lines of C++ with no asset, so any battle unit can use it without per-skeleton
  * Anim Blueprints. A real Anim Blueprint (locomotion, montages, notifies) replaces it when a unit needs one.
+ *
+ * Montages (M5): it also has one montage slot, MontageSlotName ("DefaultSlot"), evaluated between the base
+ * clip and the additive layer, like base -> Slot -> Apply Additive in an Anim Blueprint. Montage_Play / GAS
+ * PlayMontageAndWait work as usual, and montage notifies fire: the engine only fires a montage's notifies
+ * when the montage's slot is registered and has weight.
+ *
+ * Additive montages (e.g. Siege Fire_* clips, additive over Idle) layer over the base clip, like the
+ * engine's Slot node does. A montage must not mix additive and full-body clips (see the combat commandlet).
  */
 UCLASS(Transient, NotBlueprintable)
 class TESTINGTBRPGDESIGNS_API USGClipAnimInstance : public UAnimInstance
@@ -71,6 +86,9 @@ public:
 
 	/** Sets this instance up on a mesh (replacing any Anim Blueprint) and returns it. */
 	static USGClipAnimInstance* InstallOn(class USkeletalMeshComponent* Mesh);
+
+	/** The montage slot this instance evaluates. Montages must use this slot to show. */
+	static const FName MontageSlotName;
 
 protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;

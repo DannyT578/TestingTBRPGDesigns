@@ -5,6 +5,8 @@
 #include "AnimationRuntime.h"
 #include "Components/SkeletalMeshComponent.h"
 
+const FName USGClipAnimInstance::MontageSlotName(TEXT("DefaultSlot"));
+
 // =============================================================================================
 // Game thread
 // =============================================================================================
@@ -46,7 +48,13 @@ USGClipAnimInstance* USGClipAnimInstance::InstallOn(USkeletalMeshComponent* Mesh
 	}
 	Mesh->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 	Mesh->SetAnimInstanceClass(USGClipAnimInstance::StaticClass());
-	return Cast<USGClipAnimInstance>(Mesh->GetAnimInstance());
+	USGClipAnimInstance* Instance = Cast<USGClipAnimInstance>(Mesh->GetAnimInstance());
+	if (Instance)
+	{
+		// Battle units hold their authored spots; an attack montage must not walk the capsule around.
+		Instance->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
+	return Instance;
 }
 
 FAnimInstanceProxy* USGClipAnimInstance::CreateAnimInstanceProxy()
@@ -87,6 +95,17 @@ void FSGClipAnimInstanceProxy::Update(float DeltaSeconds)
 {
 	FAnimInstanceProxy::Update(DeltaSeconds);
 
+	// The montage slot, done the way FAnimNode_Slot does it. Registering is redone whenever the proxy
+	// resets its slot list (the counter tells us), and the weight must be reported EVERY update: the
+	// engine only fires a montage's notifies when its slot was relevant this tick or the last one.
+	if (!SlotRegistrationCounter.IsSynchronized_Counter(GetSlotNodeInitializationCounter()))
+	{
+		SlotRegistrationCounter.SynchronizeWith(GetSlotNodeInitializationCounter());
+		RegisterSlotNodeWithAnimInstance(USGClipAnimInstance::MontageSlotName);
+	}
+	GetSlotWeight(USGClipAnimInstance::MontageSlotName, SlotWeight, SlotSourceWeight, SlotTotalWeight);
+	UpdateSlotNodeWeight(USGClipAnimInstance::MontageSlotName, SlotWeight, /*NodeGlobalWeight*/ 1.0f);
+
 	if (Base)
 	{
 		const float Length = Base->GetPlayLength();
@@ -121,6 +140,17 @@ bool FSGClipAnimInstanceProxy::Evaluate(FPoseContext& Output)
 
 	FAnimationPoseData BasePoseData(Output);
 	Base->GetAnimationPose(BasePoseData, FAnimExtractContext(double(BaseTime), /*bExtractRootMotion*/ false));
+
+	if (SlotWeight > ZERO_ANIMWEIGHT_THRESH)
+	{
+		// Montage over the base clip: the engine blends the active montages of this slot with the base
+		// (using their blend in / out) and writes the result back into Output.
+		FPoseContext SourcePose(Output);
+		SourcePose.Pose.CopyBonesFrom(Output.Pose);
+		SourcePose.Curve.CopyFrom(Output.Curve);
+		const FAnimationPoseData SourcePoseData(SourcePose);
+		SlotEvaluatePose(USGClipAnimInstance::MontageSlotName, SourcePoseData, SlotSourceWeight, BasePoseData, SlotWeight, SlotTotalWeight);
+	}
 
 	if (Additive && AdditiveWeight > 0.0f)
 	{

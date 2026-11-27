@@ -83,6 +83,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Battle HUD")
 	void SetAimRing(const FSGAimRingView& View);
 
+	/** Pops a label up over an actor's head (PARRY!, PERFECT DEFENSE!). Uses the same fading pop-up as aim grades. */
+	UFUNCTION(BlueprintCallable, Category = "Battle HUD")
+	void ShowPopup(const FText& Label, const FLinearColor& Color, AActor* Over);
+
+	/** Debug/tuning cue (M5): a pulsing marker over Defender while a reaction window is open. Null hides it. */
+	UFUNCTION(BlueprintCallable, Category = "Battle HUD")
+	void SetReactionCue(AActor* Defender);
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -95,6 +103,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Battle HUD|Target")
 	FLinearColor MarkerColor = FLinearColor(1.0f, 0.78f, 0.3f);
+
+	UPROPERTY(EditDefaultsOnly, Category = "Battle HUD|Reaction")
+	FLinearColor ReactionCueColor = FLinearColor(1.0f, 1.0f, 1.0f, 0.95f);
 
 	// How long a grade label stays up after it is scored.
 	UPROPERTY(EditDefaultsOnly, Category = "Battle HUD|Aim Ring", meta = (ClampMin = "0.1", Units = "s"))
@@ -125,9 +136,18 @@ private:
 	FVector2D RingPosition = FVector2D::ZeroVector;   // centre of the body
 	float HudTime = 0.0f;
 
+	// Reaction-window cue over the defender's head.
+	TWeakObjectPtr<AActor> CueActor;
+	bool bCueOnScreen = false;
+	FVector2D CuePosition = FVector2D::ZeroVector;
+	float CueAge = 0.0f;
+
+	/** Screen point above an actor's head (capsule top + MarkerHeightOffset). */
+	bool ProjectAboveHead(const AActor* Actor, FVector2D& OutPosition) const;
+
 	// Grade pop-up, kept here so it can outlive the ring by GradePopupSeconds.
 	FText PopupLabel;
 	FLinearColor PopupColor = FLinearColor::White;
-	FVector2D PopupPosition = FVector2D::ZeroVector;
+	FVector2D PopupPosition = FVector2D::ZeroVector; // where the label's rise starts
 	float PopupAge = -1.0f; // < 0 = none
 };

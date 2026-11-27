@@ -1,5 +1,6 @@
 #include "SG/Characters/SGEnemyUnit.h"
 
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -56,6 +57,12 @@ void ASGEnemyUnit::BeginAttackPresentation(AActor* Target, float& OutImpactSecon
 	const float Length = PlayOneShot(Definition->AttackAnimation);
 	OutImpactSeconds = FMath::Min(Definition->AttackImpactSeconds, Length);
 	OutTotalSeconds = Length;
+}
+
+UAnimMontage* ASGEnemyUnit::GetAttackMontage() const
+{
+	// Montages need the clip player's slot (or an Anim Blueprint with one); every minion has the clip player.
+	return Definition ? Definition->AttackMontage.Get() : nullptr;
 }
 
 void ASGEnemyUnit::EndAttackPresentation()

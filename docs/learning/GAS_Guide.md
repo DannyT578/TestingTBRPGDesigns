@@ -74,11 +74,11 @@ The core rule from the Bible: **hero and beast are one combat unit**, so they sh
 | Stealing (planned, not in M0–M5) | A steal ability. Success chance from `Speed` + RNG, rare-item chance from `Luck`. Loot tables in `DA_EnemyDefinition` | Owner answer A8 in [QUESTIONS](../QUESTIONS.md). Design still open (Q4) |
 | Plain attack with aim ring | `GA_Attack` waits for an aim-ring result event, then applies `GE_Damage` with a **SetByCaller** multiplier | Ring timing itself is outside GAS (section 4). Only the *grade* enters GAS |
 | Damage formula | `USGDamageExecution` (an Execution Calculation) | `Attack × gradeMultiplier − Defense`, every term tunable |
-| Enemy attack | `GA_EnemyAttack` plays a montage via `PlayMontageAndWait`. Each hit is an `AnimNotify` that sends a GameplayEvent | Hits carry a per-hit id so parries match the right hit |
-| Reaction (parry) window | `USGReactionWindowNotifyState` adds the loose tag `Reaction.Window.Parry` on begin and removes it on end | Tags make "is a window open?" a cheap query, and new types (dodge, jump…) are just new tags plus handlers |
-| Parry negates damage | Parry handler marks the hit id as parried. The enemy hit event sees that and skips `GE_Damage` | Alternative considered: an immunity GE. Rejected because it's too coarse for per-hit control |
-| Perfect Defense → double turn | All hits parried → apply `GE_PerfectDefense` granting `State.PerfectDefense` | The turn queue reads the tag and gives two actions, then removes the GE |
-| Spirit meter | `Spirit` attribute. `GE_SpiritGain_Parry` / `GE_SpiritGain_PerfectDefense` (instant, additive) | Gains are data in the GE (or SetByCaller from a data asset) |
+| Enemy attack (M5, as built) | The shared `USGAttackAbility` plays the enemy's `AttackMontage` with `PlayMontageAndWait` and listens with `WaitGameplayEvent(Event.Reaction)` | One activation = the whole combo. Each window is one hit with its own `HitId` and `DamageScale` |
+| Reaction (parry) window (as built) | `USGReactionWindowNotifyState` sends `Event.Reaction.WindowOpen/Close` to the attacker's ASC (payload `OptionalObject` = the notify). The ability forwards them to the target's `USGReactionComponent` | Planned as a loose `Reaction.Window.*` tag; changed to events because a window needs data (hit id, damage share), not just "open". New types are still new `Reaction.*` tags + handler classes ([0008](../decisions/0008-reaction-windows-on-montages.md)) |
+| Parry negates damage (as built) | On window close the parry handler returns "negated", and the ability simply doesn't apply the damage GE for that hit | Per-hit control, no immunity GE |
+| Perfect Defense → double turn (as built) | Every hit defended → the reaction component sets the **loose** tag `State.PerfectDefense`. The battle flow removes it at the hero's next turn and gives one extra action | A loose tag (not a GE) because the battle flow owns its whole life. It becomes a GE if effects start reacting to it |
+| Spirit meter (as built) | `Spirit` attribute + `USGSpiritGainEffect` (instant **modifier**, `Spirit += SetByCaller(Data.SpiritGain)`) | One GE for every gain. The amounts live on the parry handler / reaction component (+10 per parry, +20 Perfect Defense) |
 | Spirit costs | Ability **Cost GE** (`GE_Cost_Spirit_X`) | GAS refuses activation automatically if the cost can't be paid |
 | Beast Skill branches | One `GA_` per skill, tagged `Ability.Beast.Support/Defend/Attack.*` | The menu lists granted abilities by tag. Level-ups grant new ones |
 | Level-up unlocks | Data table: level → abilities to grant (`GiveAbility`) | M6 |
@@ -113,7 +113,7 @@ The core rule from the Bible: **hero and beast are one combat unit**, so they sh
 | --- | --- | --- |
 | **Turn queue and battle flow** (whose turn, start/end of battle, win/lose) | GAS has no concept of turns. Its durations are in seconds. Battle flow is a deterministic state machine that's easier to read as code | `ASGBattleManager` plus a C++ turn queue (Speed-sorted), broadcasting delegates. It *asks* the ASC to activate abilities |
 | **Aim-ring input timing** | Needs frame-exact input sampling and UI animation. GAS's input binding is built for "press to activate", not graded timing | A C++ grader (pure function: time → Perfect/Good/Miss) plus a UMG widget. The result enters GAS as a GameplayEvent payload / SetByCaller |
-| **Parry input sampling** | Same frame-exact need | Enhanced Input action → a reaction component that checks for the open `Reaction.Window.*` tag |
+| **Parry input sampling** | Same frame-exact need | `IA_Parry` (Started) → battle subsystem → `USGReactionComponent::HandleReactionInput`, which checks its list of open windows (M5) |
 | **Turn-based durations** ("lasts 3 turns") | GE durations are real-time | Infinite GEs removed by the battle manager after N turns *(planned; revisit when status effects arrive)* |
 | **UI** | GAS isn't a UI system | UMG widgets that **listen** to attribute-change delegates and tag events |
 | **Enemy decision-making** | GAS executes actions, it doesn't choose them | A simple weighted choice in `DA_EnemyDefinition` for M2/M7, with State Tree as an option later |

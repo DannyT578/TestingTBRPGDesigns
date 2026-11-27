@@ -17,6 +17,7 @@
 #include "SG/Battle/SGBattleTransition.h"
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Characters/SGCombatUnit.h"
+#include "SG/Combat/SGReactionComponent.h"
 #include "SG/Combat/SGAimRing.h"
 #include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Characters/SGEnemyUnit.h"
@@ -235,6 +236,8 @@ void USGBattleSubsystem::BeginFight()
 	BindCombatants();
 	CreateHUD();
 	Round = 0;
+	HeroBonusActions = 0;
+	bInBonusAction = false;
 	ShowMessage(FText::Format(LOCTEXT("BattleStart", "{0}!"), Encounter && Encounter->GetFormation()
 		? Encounter->GetFormation()->DisplayName : LOCTEXT("Battle", "Battle")));
 
@@ -314,6 +317,8 @@ void USGBattleSubsystem::ReturnToExploration()
 			{
 				Hero->ResetToStartingStats();
 			}
+			// A Perfect Defense earned on the last enemy turn doesn't carry into the next battle.
+			Hero->GetAbilitySystemComponent()->SetLooseGameplayTagCount(SGTags::State_PerfectDefense, 0);
 		}
 	}
 
@@ -469,11 +474,30 @@ void USGBattleSubsystem::NextTurn()
 	CurrentActor = Next;
 	OnTurnStarted.Broadcast(Next);
 
+	// Perfect Defense (M5): the state set by the reaction component is consumed here, at the start of
+	// the hero's next turn, and becomes one extra action (EndTurn gives the turn straight back).
+	FText TurnPrefix;
+	if (Next == GetHero())
+	{
+		UAbilitySystemComponent* ASC = Next->GetAbilitySystemComponent();
+		if (!bInBonusAction && ASC->HasMatchingGameplayTag(SGTags::State_PerfectDefense))
+		{
+			ASC->SetLooseGameplayTagCount(SGTags::State_PerfectDefense, 0);
+			HeroBonusActions = 1;
+			TurnPrefix = LOCTEXT("PerfectDefenseTurn", "Perfect Defense - two actions!  ");
+			UE_LOG(LogSG, Log, TEXT("Perfect Defense consumed: hero gets %d extra action(s)"), HeroBonusActions);
+		}
+		else if (bInBonusAction)
+		{
+			TurnPrefix = LOCTEXT("BonusAction", "Bonus action!  ");
+		}
+	}
+
 	if (Next == GetHero() && GetDefault<USGBattleSettings>()->bDebugAutoBattle)
 	{
 		// Debug: play the hero's turn like an enemy turn (pause, then attack the first living enemy).
 		TurnState = ESGTurnState::EnemyThinking;
-		ShowMessage(LOCTEXT("AutoTurn", "Your turn (auto battle)"));
+		ShowMessage(FText::Format(LOCTEXT("AutoTurn", "{0}Your turn (auto battle)"), TurnPrefix));
 		GetWorld()->GetTimerManager().SetTimer(TurnTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 		{
 			const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
@@ -491,7 +515,7 @@ void USGBattleSubsystem::NextTurn()
 	{
 		TurnState = ESGTurnState::AwaitingCommand;
 		MenuIndex = AttackActionIndex;
-		ShowMessage(LOCTEXT("YourTurn", "Your turn"));
+		ShowMessage(FText::Format(LOCTEXT("YourTurn", "{0}Your turn"), TurnPrefix));
 	}
 	else
 	{
@@ -513,6 +537,10 @@ void USGBattleSubsystem::EnemyAct()
 	}
 	// Enemy "AI" for the slice: there is only one player unit, so always attack it.
 	// M7 replaces this with a weighted choice from the enemy definition.
+	if (Enemy->GetAttackMontage())
+	{
+		ShowMessage(FText::Format(LOCTEXT("EnemyAttacks", "{0} attacks!     Parry: F / RB"), Enemy->GetUnitDisplayName()));
+	}
 	ExecuteAttack(Enemy, Hero);
 }
 
@@ -683,6 +711,15 @@ void USGBattleSubsystem::HandleAbilityEnded(UGameplayAbility* Ability)
 
 void USGBattleSubsystem::EndTurn()
 {
+	// Owed a bonus action (Perfect Defense): the same hero goes again before anyone else.
+	ASGCombatUnit* Ended = CurrentActor.Get();
+	bInBonusAction = false;
+	if (Ended && Ended == GetHero() && !Ended->IsDead() && HeroBonusActions > 0)
+	{
+		--HeroBonusActions;
+		bInBonusAction = true;
+		TurnQueue.Insert(Ended, 0);
+	}
 	CurrentActor.Reset();
 	AimTarget.Reset();
 	PendingGradeLabel = FText::GetEmpty();
@@ -743,9 +780,14 @@ void USGBattleSubsystem::HandleHealthChanged(const FOnAttributeChangeData& Chang
 	const bool bCritical = Change.GEModData->EffectSpec.GetSetByCallerMagnitude(SGTags::Data_Critical, false, 0.0f) > 0.0f;
 	const ASGCombatUnit* Attacker = CurrentActor.Get();
 
-	FText Message = FText::Format(LOCTEXT("Hit", "{0} hits {1} for {2}{3}"),
-		Attacker ? Attacker->GetUnitDisplayName() : FText::GetEmpty(), Victim->GetUnitDisplayName(),
-		FText::AsNumber(FMath::RoundToInt(-Delta)), bCritical ? LOCTEXT("Crit", "  CRITICAL!") : FText::GetEmpty());
+	const bool bReflected = Change.GEModData->EffectSpec.GetSetByCallerMagnitude(SGTags::Data_FlatDamage, false, -1.0f) >= 0.0f;
+	FText Message = bReflected
+		// The attacker hurt itself: a parried shot came back (M5 deflect).
+		? FText::Format(LOCTEXT("Reflected", "{0}'s shot is sent back - {0} takes {1}"), Victim->GetUnitDisplayName(),
+			FText::AsNumber(FMath::RoundToInt(-Delta)))
+		: FText::Format(LOCTEXT("Hit", "{0} hits {1} for {2}{3}"),
+			Attacker ? Attacker->GetUnitDisplayName() : FText::GetEmpty(), Victim->GetUnitDisplayName(),
+			FText::AsNumber(FMath::RoundToInt(-Delta)), bCritical ? LOCTEXT("Crit", "  CRITICAL!") : FText::GetEmpty());
 	if (!PendingGradeLabel.IsEmpty())
 	{
 		Message = FText::Format(LOCTEXT("GradedHit", "{0}   {1}"), PendingGradeLabel, Message);
@@ -877,6 +919,68 @@ void USGBattleSubsystem::HandleNavigate(const FVector2D& Direction)
 	RefreshHUD();
 }
 
+void USGBattleSubsystem::HandleReaction(const FGameplayTag& ReactionType)
+{
+	// Reactions only mean something while an enemy's turn is running; elsewhere the button is ignored
+	// (it must not trigger the parry lockout during the hero's own menu).
+	const ASGHeroCharacter* Hero = GetHero();
+	const bool bEnemyTurn = CurrentActor.IsValid() && CurrentActor.Get() != Hero
+		&& (TurnState == ESGTurnState::Acting || TurnState == ESGTurnState::EnemyThinking);
+	if (Phase != ESGBattlePhase::Fighting || !bEnemyTurn || !Hero || Hero->IsDead())
+	{
+		return;
+	}
+	if (USGReactionComponent* Reactions = Hero->GetReactions())
+	{
+		Reactions->HandleReactionInput(ReactionType);
+	}
+}
+
+void USGBattleSubsystem::HandleReactionNotice(const FSGReactionNotice& Notice)
+{
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Hero)
+	{
+		return;
+	}
+	const FText Spirit = Notice.SpiritGained > 0.0f
+		? FText::Format(LOCTEXT("SpiritGain", "   +{0} Spirit"), FText::AsNumber(FMath::RoundToInt(Notice.SpiritGained)))
+		: FText::GetEmpty();
+	const AActor* Attacker = Notice.Attacker.Get();
+	const ASGCombatUnit* AttackerUnit = Cast<ASGCombatUnit>(Attacker);
+	switch (Notice.Result)
+	{
+	case ESGReactionResult::Success:
+		ShowMessage(FText::Format(LOCTEXT("Parried", "{0}  {1} deflects {2}'s blow{3}"), Notice.Label,
+			Hero->GetUnitDisplayName(), AttackerUnit ? AttackerUnit->GetUnitDisplayName() : FText::GetEmpty(), Spirit));
+		break;
+	case ESGReactionResult::PerfectDefense:
+		ShowMessage(FText::Format(LOCTEXT("PerfectDefenseMsg", "{0}  Next turn: two actions{1}"), Notice.Label, Spirit));
+		break;
+	default:
+		break; // a mistimed press only gets the pop-up; the message line keeps the attack's text
+	}
+	if (HUD)
+	{
+		HUD->ShowPopup(Notice.Label, Notice.Color, Hero);
+	}
+	UE_LOG(LogSG, Log, TEXT("Reaction notice: %s (%s)%s"), *Notice.Label.ToString(),
+		*UEnum::GetValueAsString(Notice.Result), *Spirit.ToString());
+}
+
+void USGBattleSubsystem::HandleReactionWindowsChanged(bool bAnyOpen)
+{
+	if (HUD && GetDefault<USGBattleSettings>()->bShowReactionWindows)
+	{
+		HUD->SetReactionCue(bAnyOpen ? GetHero() : nullptr);
+	}
+}
+
+void USGBattleSubsystem::HandleSpiritChanged(const FOnAttributeChangeData& Change)
+{
+	RefreshHUD(); // the Spirit bar
+}
+
 // =============================================================================================
 // Staging
 // =============================================================================================
@@ -997,8 +1101,14 @@ void USGBattleSubsystem::BindCombatants()
 		if (UAbilitySystemComponent* ASC = Unit ? Unit->GetAbilitySystemComponent() : nullptr)
 		{
 			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetHealthAttribute()).AddUObject(this, &USGBattleSubsystem::HandleHealthChanged);
+			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetSpiritAttribute()).AddUObject(this, &USGBattleSubsystem::HandleSpiritChanged);
 			ASC->AbilityEndedCallbacks.AddUObject(this, &USGBattleSubsystem::HandleAbilityEnded);
 		}
+	}
+	if (USGReactionComponent* Reactions = GetHero() ? GetHero()->GetReactions() : nullptr)
+	{
+		Reactions->OnReaction.AddUObject(this, &USGBattleSubsystem::HandleReactionNotice);
+		Reactions->OnWindowsChanged.AddUObject(this, &USGBattleSubsystem::HandleReactionWindowsChanged);
 	}
 }
 
@@ -1009,8 +1119,14 @@ void USGBattleSubsystem::UnbindCombatants()
 		if (UAbilitySystemComponent* ASC = Unit ? Unit->GetAbilitySystemComponent() : nullptr)
 		{
 			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetHealthAttribute()).RemoveAll(this);
+			ASC->GetGameplayAttributeValueChangeDelegate(USGAttributeSet::GetSpiritAttribute()).RemoveAll(this);
 			ASC->AbilityEndedCallbacks.RemoveAll(this);
 		}
+	}
+	if (USGReactionComponent* Reactions = GetHero() ? GetHero()->GetReactions() : nullptr)
+	{
+		Reactions->OnReaction.RemoveAll(this);
+		Reactions->OnWindowsChanged.RemoveAll(this);
 	}
 }
 
@@ -1065,7 +1181,8 @@ void USGBattleSubsystem::RefreshHUD()
 	FString Order = FString::Printf(TEXT("Round %d    "), Round);
 	if (const ASGCombatUnit* Current = CurrentActor.Get())
 	{
-		Order += FString::Printf(TEXT("[ %s ]"), *Current->GetUnitDisplayName().ToString());
+		Order += FString::Printf(TEXT("[ %s%s ]"), *Current->GetUnitDisplayName().ToString(),
+			(Current == GetHero() && HeroBonusActions > 0) ? TEXT(" x2") : TEXT(""));
 	}
 	for (const TWeakObjectPtr<ASGCombatUnit>& Next : TurnQueue)
 	{

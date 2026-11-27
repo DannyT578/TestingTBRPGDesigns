@@ -72,7 +72,10 @@ One or two lines per term. **Bold links** go to the learning note that explains 
 - **Aim ring:** the hold-and-release timing input on player attacks. Grades Perfect / Good / Miss. See [Aim Ring](systems/Aim_Ring.md).
 - **Hitstop:** freezing the attacker and victim for a few hundredths of a second at impact, so a hit feels heavy. Done with `AActor::CustomTimeDilation`.
 - **Reaction window:** a timed span on an enemy montage during which the player can react (parry today).
-- **Perfect Defense:** parrying every hit of a multi-hit attack. Grants a doubled next turn.
+- **Perfect Defense:** parrying every hit of a multi-hit attack. Grants a doubled next turn (one extra action) and bonus Spirit. State tag `State.PerfectDefense`.
+- **Reaction handler:** the class that defines one reaction type (`USGParryHandler` for `Reaction.Parry`). Lives on the defender's `USGReactionComponent`.
+- **Montage slot:** a named channel (`DefaultSlot`) a montage plays in. An Anim Blueprint's Slot node (or our clip player) blends it over the base pose. Montage notifies only fire while their slot is evaluated.
+- **Commandlet:** editor code run headless from the command line (`UnrealEditor-Cmd -run=Name`). Ours builds the combat montages.
 - **Spirit (Spirit Reserve, SR):** a meter filled by parries and spent on Spirit Specials and some Beast Skills.
 - **Enemy definition / Formation / Encounter:** what an enemy *is* / *who* you fight (with levels) / *where* you meet them and what you *see*. See [Encounters & Formations](systems/Encounters_and_Formations.md).
 - **Play mode:** Exploration or Battle. Decides which input contexts the player controller has active.

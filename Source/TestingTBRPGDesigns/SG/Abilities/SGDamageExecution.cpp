@@ -49,6 +49,16 @@ void USGDamageExecution::Execute_Implementation(const FGameplayEffectCustomExecu
 	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(DamageStatics().AttackDef, EvalParams, Attack);
 	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(DamageStatics().DefenseDef, EvalParams, Defense);
 
+	// A precomputed amount (a parried shot returning to its shooter) skips the formula: it was already
+	// worked out against the hero it was meant for.
+	const float Flat = Spec.GetSetByCallerMagnitude(SGTags::Data_FlatDamage, /*WarnIfNotFound*/ false, /*Default*/ -1.0f);
+	if (Flat >= 0.0f)
+	{
+		OutExecutionOutput.AddOutputModifier(
+			FGameplayModifierEvaluatedData(USGAttributeSet::GetHealthAttribute(), EGameplayModOp::Additive, -Flat));
+		return;
+	}
+
 	const float Multiplier = Spec.GetSetByCallerMagnitude(SGTags::Data_DamageMultiplier, /*WarnIfNotFound*/ false, /*Default*/ 1.0f);
 	const float Variance = FMath::FRandRange(1.0f - Settings->DamageVariance, 1.0f + Settings->DamageVariance);
 	const float Raw = (Attack - Defense * Settings->DefenseWeight) * Variance * Multiplier;

@@ -17,13 +17,18 @@ namespace
 
 void SGImpactFeedback::Play(const UObject* WorldContext, const TArray<AActor*>& Actors, const FSGAimGradeTuning& Tuning)
 {
+	Play(WorldContext, Actors, Tuning.HitstopSeconds, Tuning.ShakeAmplitude, Tuning.ShakeSeconds);
+}
+
+void SGImpactFeedback::Play(const UObject* WorldContext, const TArray<AActor*>& Actors, float HitstopSeconds, float ShakeAmplitude, float ShakeSeconds)
+{
 	UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
 	if (!World)
 	{
 		return;
 	}
 
-	if (Tuning.HitstopSeconds > 0.0f)
+	if (HitstopSeconds > 0.0f)
 	{
 		TArray<TWeakObjectPtr<AActor>> Frozen;
 		for (AActor* Actor : Actors)
@@ -45,10 +50,10 @@ void SGImpactFeedback::Play(const UObject* WorldContext, const TArray<AActor*>& 
 					Actor->CustomTimeDilation = 1.0f;
 				}
 			}
-		}), Tuning.HitstopSeconds, false);
+		}), HitstopSeconds, false);
 	}
 
-	if (Tuning.ShakeAmplitude > 0.0f)
+	if (ShakeAmplitude > 0.0f)
 	{
 		const APlayerController* Player = World->GetFirstPlayerController();
 		if (Player && Player->PlayerCameraManager)
@@ -59,7 +64,7 @@ void SGImpactFeedback::Play(const UObject* WorldContext, const TArray<AActor*>& 
 			if (USGBattleCameraSwayModifier* Camera = Cast<USGBattleCameraSwayModifier>(
 				Player->PlayerCameraManager->FindCameraModifierByClass(ModifierClass ? ModifierClass : USGBattleCameraSwayModifier::StaticClass())))
 			{
-				Camera->AddImpactShake(Tuning.ShakeAmplitude, Tuning.ShakeSeconds);
+				Camera->AddImpactShake(ShakeAmplitude, ShakeSeconds);
 			}
 		}
 	}

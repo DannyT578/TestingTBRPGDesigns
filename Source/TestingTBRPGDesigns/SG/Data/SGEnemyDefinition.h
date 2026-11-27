@@ -7,6 +7,7 @@
 
 class UAnimationAsset;
 class UAnimInstance;
+class UAnimMontage;
 class USkeletalMesh;
 class USkeletalMeshComponent;
 
@@ -51,9 +52,16 @@ public:
 	TObjectPtr<UAnimationAsset> AttackAnimation;
 
 	// When, after the attack animation starts, the hit lands (damage applied, target flinches).
-	// M5 replaces this with AnimNotifyState reaction windows authored on the animation itself.
+	// Only used without an AttackMontage.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle", meta = (ClampMin = "0", Units = "s"))
 	float AttackImpactSeconds = 0.4f;
+
+	// The attack as a montage (M5): one or more hits, each marked by a USGReactionWindowNotifyState.
+	// A hit lands when its window CLOSES; the hero can parry while it is open. Drag/resize the windows
+	// in the montage editor to change the rhythm. When set, it replaces AttackAnimation/AttackImpactSeconds.
+	// Must use the "DefaultSlot" slot (USGClipAnimInstance::MontageSlotName).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle")
+	TObjectPtr<UAnimMontage> AttackMontage;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle")
 	TObjectPtr<UAnimationAsset> HitReactAnimation;

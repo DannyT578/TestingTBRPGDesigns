@@ -147,9 +147,48 @@ void USGBattleHUD::SetAimRing(const FSGAimRingView& View)
 	{
 		PopupLabel = View.GradeLabel;
 		PopupColor = View.GradeColor;
-		PopupPosition = RingPosition;
+		// Above the ring: anchored where the ring was when scored (the target may be cleared, or the
+		// beast may leap in front of it, while the label is still fading).
+		PopupPosition = RingPosition - FVector2D(0.0, View.InnerRadius + 70.0);
 		PopupAge = 0.0f;
 	}
+}
+
+bool USGBattleHUD::ProjectAboveHead(const AActor* Actor, FVector2D& OutPosition) const
+{
+	if (!Actor)
+	{
+		return false;
+	}
+	float HalfHeight = 90.0f;
+	if (const ACharacter* Character = Cast<ACharacter>(Actor))
+	{
+		HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	}
+	return UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(GetOwningPlayer(),
+		Actor->GetActorLocation() + FVector(0.0, 0.0, HalfHeight + MarkerHeightOffset), OutPosition, false);
+}
+
+void USGBattleHUD::ShowPopup(const FText& Label, const FLinearColor& Color, AActor* Over)
+{
+	FVector2D At;
+	if (!ProjectAboveHead(Over, At))
+	{
+		return;
+	}
+	PopupLabel = Label;
+	PopupColor = Color;
+	PopupPosition = At - FVector2D(0.0, 30.0);
+	PopupAge = 0.0f;
+}
+
+void USGBattleHUD::SetReactionCue(AActor* Defender)
+{
+	if (Defender != CueActor.Get())
+	{
+		CueAge = 0.0f;
+	}
+	CueActor = Defender;
 }
 
 void USGBattleHUD::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -164,6 +203,9 @@ void USGBattleHUD::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			PopupAge = -1.0f;
 		}
 	}
+
+	CueAge += InDeltaTime;
+	bCueOnScreen = ProjectAboveHead(CueActor.Get(), CuePosition);
 
 	// Projected here, not in NativePaint: paint is const and the camera sways, so redo it every tick.
 	bTargetOnScreen = false;
@@ -245,14 +287,25 @@ int32 USGBattleHUD::NativePaint(const FPaintArgs& Args, const FGeometry& Allotte
 		}
 	}
 
+	// ---- Reaction-window cue: a diamond that snaps in big and shrinks (reads as "NOW"). ----
+	if (bCueOnScreen)
+	{
+		const float Size = 14.0f + 16.0f * FMath::Exp(-CueAge * 10.0f);
+		const FVector2D C = CuePosition - FVector2D(0.0, 10.0);
+		const TArray<FVector2D> Diamond = { C + FVector2D(0.0, -Size), C + FVector2D(Size, 0.0), C + FVector2D(0.0, Size),
+			C + FVector2D(-Size, 0.0), C + FVector2D(0.0, -Size) };
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Diamond,
+			ESlateDrawEffect::None, RingShadow, true, 9.0f);
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer + 1, AllottedGeometry.ToPaintGeometry(), Diamond,
+			ESlateDrawEffect::None, ReactionCueColor, true, 4.0f);
+	}
+
 	// ---- Grade pop-up: rises and fades over GradePopupSeconds. ----
 	if (PopupAge >= 0.0f)
 	{
 		const float T = PopupAge / GradePopupSeconds;
 		const float Alpha = 1.0f - T * T;
-		// Anchored where the ring was when the grade was scored: the target may be cleared (or the
-		// beast may leap in front of it) while the label is still fading.
-		const FVector2D At = PopupPosition + FVector2D(-70.0, -R - 70.0 - 30.0 * T);
+		const FVector2D At = PopupPosition + FVector2D(-70.0, -30.0 * T);
 		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", 34);
 		const FVector2f Size(300.0f, 60.0f);
 		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,

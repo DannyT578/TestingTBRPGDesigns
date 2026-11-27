@@ -169,6 +169,7 @@ void ASGBeastActor::HideImmediately()
 {
 	GetWorldTimerManager().ClearTimer(IdleTimer);
 	AttackPhase = EAttackPhase::None;
+	CoverPhase = ECoverPhase::None;
 	State = ESGBeastState::Hidden;
 	StateElapsed = 0.0f;
 	SetVisible(false);
@@ -199,6 +200,7 @@ void ASGBeastActor::Tick(float DeltaSeconds)
 	}
 	case ESGBeastState::Present:
 		UpdateAttack(DeltaSeconds);
+		UpdateCover(DeltaSeconds);
 		UpdatePresentation(1.0f);
 		break;
 
@@ -347,6 +349,63 @@ void ASGBeastActor::UpdateAttack(float DeltaSeconds)
 	}
 	default:
 		break;
+	}
+}
+
+void ASGBeastActor::CoverBlock(AActor* Attacker)
+{
+	if (!IsPresent() || AttackPhase != EAttackPhase::None || !Attacker)
+	{
+		return;
+	}
+	FVector ToAttacker = Attacker->GetActorLocation() - GetHeroFeet();
+	ToAttacker.Z = 0.0;
+	const FVector Dir = ToAttacker.GetSafeNormal();
+	CoverSpot = GetHeroFeet() + Dir * CoverDistance;
+	CoverSpot.Z = HomeLocation.Z;
+	CoverRotation = FRotator(0.0, Dir.Rotation().Yaw, 0.0);
+
+	if (CoverPhase == ECoverPhase::None || CoverPhase == ECoverPhase::Returning)
+	{
+		CoverFrom = GetActorLocation();
+		CoverFromRotation = GetActorRotation();
+		CoverPhase = ECoverPhase::Stepping;
+		CoverElapsed = 0.0f;
+	}
+	if (CoverAnimation)
+	{
+		PlayOneShot(CoverAnimation); // replayed on every parried hit of a combo
+	}
+}
+
+void ASGBeastActor::EndCover()
+{
+	if (CoverPhase == ECoverPhase::None || CoverPhase == ECoverPhase::Returning)
+	{
+		return;
+	}
+	CoverFrom = GetActorLocation();
+	CoverFromRotation = GetActorRotation();
+	CoverPhase = ECoverPhase::Returning;
+	CoverElapsed = 0.0f;
+}
+
+void ASGBeastActor::UpdateCover(float DeltaSeconds)
+{
+	if (CoverPhase == ECoverPhase::None || CoverPhase == ECoverPhase::Holding)
+	{
+		return;
+	}
+	CoverElapsed += DeltaSeconds;
+	const bool bStepping = CoverPhase == ECoverPhase::Stepping;
+	const float Alpha = FMath::Clamp(CoverElapsed / (bStepping ? CoverStepSeconds : CoverReturnSeconds), 0.0f, 1.0f);
+	const float Eased = FMath::InterpEaseOut(0.0f, 1.0f, Alpha, 2.0f);
+	const FVector To = bStepping ? CoverSpot : HomeLocation;
+	const FRotator ToRotation = bStepping ? CoverRotation : HomeRotation;
+	SetActorLocationAndRotation(FMath::Lerp(CoverFrom, To, Eased), FMath::Lerp(CoverFromRotation, ToRotation, Eased));
+	if (Alpha >= 1.0f)
+	{
+		CoverPhase = bStepping ? ECoverPhase::Holding : ECoverPhase::None;
 	}
 }
 

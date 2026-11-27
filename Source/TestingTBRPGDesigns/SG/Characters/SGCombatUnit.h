@@ -7,6 +7,7 @@
 #include "SGCombatUnit.generated.h"
 
 class UAbilitySystemComponent;
+class UAnimMontage;
 class UGameplayAbility;
 class USGAttributeSet;
 class USGAimRingConfig;
@@ -67,6 +68,12 @@ public:
 	virtual void EndAttackPresentation();
 	virtual void PlayHitReaction() {}
 	virtual void PlayDeath() {}
+
+	/**
+	 * The attack as a montage with reaction windows (M5). Null = the timed presentation above
+	 * (BeginAttackPresentation + one hit at its impact time), which has no windows.
+	 */
+	virtual UAnimMontage* GetAttackMontage() const { return nullptr; }
 
 	/** The aim ring this unit's attacks use (M4). Null = attacks need no input (enemies). */
 	virtual const USGAimRingConfig* GetAimRingConfig() const { return nullptr; }

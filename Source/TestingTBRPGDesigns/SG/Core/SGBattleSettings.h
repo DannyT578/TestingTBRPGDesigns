@@ -77,6 +77,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Debug", meta = (ClampMin = "0", Units = "s", EditCondition = "bDebugAutoBattle"))
 	float DebugAutoAimJitterSeconds = 0.25f;
 
+	// Auto battle also reacts to enemy reaction windows (parries): the chance it presses as each window
+	// opens. 1 = always (every enemy attack is a Perfect Defense), 0 = never.
+	UPROPERTY(Config, EditAnywhere, Category = "Debug", meta = (ClampMin = "0", ClampMax = "1", EditCondition = "bDebugAutoBattle"))
+	float DebugAutoReactChance = 0.75f;
+
+	// Shows a cue over the hero while a reaction window is open. A learning/tuning aid: the real game
+	// reads the enemy's animation, so turn this off to judge the windows by eye.
+	UPROPERTY(Config, EditAnywhere, Category = "Debug")
+	bool bShowReactionWindows = true;
+
 	// ---- UI ----
 
 	// Battle HUD widget. Empty = the C++ greybox HUD (USGBattleHUD). A WBP_ subclass can restyle it.
