@@ -3,6 +3,15 @@
 namespace SGTags
 {
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Event_Action_Attack, "Event.Action.Attack", "Triggers a unit's attack ability; payload Target = victim.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Event_Action_Skill, "Event.Action.Skill", "Runs one granted skill ability (payload: targets, aim result).");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Heal, "Data.Heal", "SetByCaller: HP restored by a heal effect.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_BuffMagnitude, "Data.BuffMagnitude", "SetByCaller: amount added to the buffed stat.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_MaxHealth, "Data.Stat.MaxHealth", "SetByCaller: accessory bonus to MaxHealth.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_Attack, "Data.Stat.Attack", "SetByCaller: accessory bonus to Attack.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_Defense, "Data.Stat.Defense", "SetByCaller: accessory bonus to Defense.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_Speed, "Data.Stat.Speed", "SetByCaller: accessory bonus to Speed.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_Luck, "Data.Stat.Luck", "SetByCaller: accessory bonus to Luck.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Stat_MaxSpirit, "Data.Stat.MaxSpirit", "SetByCaller: accessory bonus to MaxSpirit.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_DamageMultiplier, "Data.DamageMultiplier", "SetByCaller: multiplies damage (crit, aim-ring grade).");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_Critical, "Data.Critical", "SetByCaller: 1 when the hit was a critical.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Data_FlatDamage, "Data.FlatDamage", "SetByCaller: exact damage, bypassing the Attack/Defense formula (deflected shots).");

@@ -12,6 +12,20 @@ namespace SGTags
 	// Sent to a unit's ASC to trigger its attack ability. Payload.Target = who is attacked.
 	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Action_Attack);
 
+	// Sent to the hero's ASC to run ONE granted skill (M6): TriggerAbilityFromGameplayEvent picks the spec.
+	// Payload: TargetData = targets, EventMagnitude = aim multiplier, InstigatorTags = AimGrade.*.
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Event_Action_Skill);
+
+	// SetByCaller magnitudes for skills and accessories (M6).
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Heal);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_BuffMagnitude);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_MaxHealth);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_Attack);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_Defense);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_Speed);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_Luck);
+	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Stat_MaxSpirit);
+
 	// SetByCaller magnitudes on damage effects.
 	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_DamageMultiplier); // aim-ring grade, crit (M4)
 	TESTINGTBRPGDESIGNS_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Data_Critical);         // 1 = this hit was a crit

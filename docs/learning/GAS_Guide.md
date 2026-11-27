@@ -79,9 +79,11 @@ The core rule from the Bible: **hero and beast are one combat unit**, so they sh
 | Parry negates damage (as built) | On window close the parry handler returns "negated", and the ability simply doesn't apply the damage GE for that hit | Per-hit control, no immunity GE |
 | Perfect Defense → double turn (as built) | Every hit defended → the reaction component sets the **loose** tag `State.PerfectDefense`. The battle flow removes it at the hero's next turn and gives one extra action | A loose tag (not a GE) because the battle flow owns its whole life. It becomes a GE if effects start reacting to it |
 | Spirit meter (as built) | `Spirit` attribute + `USGSpiritGainEffect` (instant **modifier**, `Spirit += SetByCaller(Data.SpiritGain)`) | One GE for every gain. The amounts live on the parry handler / reaction component (+10 per parry, +20 Perfect Defense) |
-| Spirit costs | Ability **Cost GE** (`GE_Cost_Spirit_X`) | GAS refuses activation automatically if the cost can't be paid |
-| Beast Skill branches | One `GA_` per skill, tagged `Ability.Beast.Support/Defend/Attack.*` | The menu lists granted abilities by tag. Level-ups grant new ones |
-| Level-up unlocks | Data table: level → abilities to grant (`GiveAbility`) | M6 |
+| Spirit costs (as built, M6) | `USGSkillAbility` overrides `CheckCost`/`ApplyCost` and reads `SpiritCost` from the skill asset; spending = `USGSpiritGainEffect` with a negative amount | GAS still refuses an unaffordable skill on its own. Planned as one Cost GE per price; changed so the price is one number in the skill asset ([0009](../decisions/0009-data-driven-skills.md)) |
+| Beast Skill branches (as built) | One `USGSkillAbility` **spec per learned skill**, with the `USGSkillDefinition` as the spec's `SourceObject`; run with `TriggerAbilityFromGameplayEvent(SpecHandle)` | The menu reads the category from the skill asset. Planned as one `GA_` per skill; changed to data assets (0009) |
+| Level-up unlocks (as built) | `DA_SG_HeroProgression`: XP table + skill list (each skill has `UnlockLevel`); the hero calls `GiveAbility` on level-up | — |
+| Turn-limited buffs (M6) | Infinite `USGBuff*Effect` (SetByCaller amount), removed by the battle after N of the owner's turns | GE durations are seconds; turns are counted outside GAS |
+| Accessories (M6) | Infinite `USGAccessoryEffect` (six SetByCaller stat modifiers) per equipped accessory; unequip = remove it | Beast accessories also apply to the hero's ASC (shared stats) |
 | Accessories (hero and beast slots) | Each accessory = an **Infinite GE** (stat modifiers, granted tags/abilities) + an optional socket mesh | Equip = apply GE, unequip = remove it. Beast accessories still modify the *shared* ASC |
 | Status effects (later) | Duration GEs granting `State.*` tags | Durations in **turns** need custom handling (section 4) |
 | Hit feedback | GameplayCues (`GameplayCue.Hit.*`) | Cosmetic, so it never affects rules |

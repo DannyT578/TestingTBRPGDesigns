@@ -352,6 +352,15 @@ void ASGBeastActor::UpdateAttack(float DeltaSeconds)
 	}
 }
 
+float ASGBeastActor::PlaySupportAnimation(UAnimationAsset* Animation)
+{
+	if (!IsPresent() || AttackPhase != EAttackPhase::None || !Animation)
+	{
+		return 0.0f;
+	}
+	return PlayOneShot(Animation);
+}
+
 void ASGBeastActor::CoverBlock(AActor* Attacker)
 {
 	if (!IsPresent() || AttackPhase != EAttackPhase::None || !Attacker)

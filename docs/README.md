@@ -14,7 +14,8 @@ These docs are written so you can reverse-engineer the project and learn to buil
 | M3 Beast eruption | **Done** (2026-11-26) |
 | M4 Aim ring (+ target marker) | **Done** (2026-11-27), awaiting owner playtest |
 | M5 Parry (+ Perfect Defense, beast cover) | **Done** (2026-11-27), awaiting owner playtest. First playable demo = M0–M5 |
-| M6–M8 Skills, enemies + boss, slice assembly | Later |
+| M6 Skills + progression + accessories | **Done** (2026-11-27) |
+| M7–M8 Enemies + boss, slice assembly | In progress |
 
 **Playable now:** open `L_SG_Dungeon01` (the editor's startup map) and press Play. Walk the greybox dungeon and touch the Siege minion in each encounter room. The screen shatters into the battle **stage**: room 1 is a lone Siege minion, room 2 (same model) is a three-minion ambush.
 
@@ -29,7 +30,7 @@ The battle is turn-based:
 
 Controls: [Battle Flow → Controls](systems/Battle_Flow.md#controls-battle).
 
-System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md) · [Aim Ring](systems/Aim_Ring.md) · [Parry & Reactions](systems/Parry_and_Reactions.md).
+System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md) · [Aim Ring](systems/Aim_Ring.md) · [Parry & Reactions](systems/Parry_and_Reactions.md) · [Skills, Progression & Accessories](systems/Skills_and_Progression.md).
 
 ## Reading order
 

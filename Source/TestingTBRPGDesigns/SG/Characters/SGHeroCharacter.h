@@ -1,7 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayAbilitySpecHandle.h"
+#include "ActiveGameplayEffectHandle.h"
 #include "SG/Characters/SGCombatUnit.h"
+#include "SG/Progression/SGAccessoryDefinition.h"
 #include "SGHeroCharacter.generated.h"
 
 class ASGBeastActor;
@@ -10,9 +13,32 @@ class UCameraComponent;
 class UInputAction;
 class USGAimRingConfig;
 class USGReactionComponent;
+class USGHeroProgression;
+class USGSkillDefinition;
+class UStaticMeshComponent;
 struct FSGReactionNotice;
 class USpringArmComponent;
 struct FInputActionValue;
+
+/** What a batch of XP did (M6): shown on the victory screen. */
+struct FSGLevelUpReport
+{
+	int32 OldLevel = 1;
+	int32 NewLevel = 1;
+	TArray<const USGSkillDefinition*> NewSkills;
+	bool LeveledUp() const { return NewLevel > OldLevel; }
+};
+
+/** One equipped accessory: its definition, the stat effect it applied, and the mesh shown for it. */
+USTRUCT()
+struct FSGEquippedAccessory
+{
+	GENERATED_BODY()
+
+	UPROPERTY() TObjectPtr<USGAccessoryDefinition> Definition;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> MeshComponent;
+	FActiveGameplayEffectHandle Effect;
+};
 
 /**
  * The player's hero: third-person movement and camera during exploration.
@@ -34,8 +60,35 @@ public:
 
 	virtual FText GetUnitDisplayName() const override { return DisplayName; }
 
-	/** Back to full starting stats and alive (battle retry, or after a win when the settings say so). */
+	/** Back to full stats at the CURRENT level and alive (battle retry, or after a win when the settings say so). */
 	void ResetToStartingStats();
+
+	// ---- Progression (M6) ----
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetHeroLevel() const { return HeroLevel; }
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetXP() const { return XP; }
+
+	/** XP needed to reach the next level (0 at the level cap). */
+	int32 GetXPToNext() const;
+
+	/** Adds XP, levels up as often as it reaches (stats grow, new skills are granted). */
+	FSGLevelUpReport AddXP(int32 Amount);
+
+	/** Learned skills of one kind, in progression order. */
+	TArray<const USGSkillDefinition*> GetLearnedSkills(bool bSpiritSpecials) const;
+
+	/** The granted ability spec that runs Skill (invalid if not learned). */
+	FGameplayAbilitySpecHandle GetSkillSpec(const USGSkillDefinition* Skill) const;
+
+	// ---- Accessories (M6) ----
+
+	/** Puts Accessory in its slot (replacing what was there): applies its stats and shows its mesh. */
+	void Equip(const USGAccessoryDefinition* Accessory);
+
+	const USGAccessoryDefinition* GetEquipped(ESGAccessorySlot Slot) const;
 
 	/** The spirit beast bound to this hero (spawned hidden at BeginPlay; null if BeastClass is unset). */
 	UFUNCTION(BlueprintPure, Category = "Beast")
@@ -46,6 +99,8 @@ public:
 
 	// The beast joins the hero's actions: these forward to it (hero + beast are one unit).
 	virtual void BeginAttackPresentation(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds) override;
+	/** A support/defend skill: the hero gestures, the beast plays BeastAnimation. Outputs like the attack. */
+	void BeginSupportPresentation(UAnimationAsset* BeastAnimation, float& OutImpactSeconds, float& OutTotalSeconds);
 	virtual void PlayHitReaction() override;
 	virtual void PlayDeath() override;
 	virtual const USGAimRingConfig* GetAimRingConfig() const override;
@@ -67,9 +122,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
 	FSGUnitStats StatGrowthPerLevel;
 
-	// Starting level. M6's progression system will own this at runtime.
+	// Level the hero starts the game at. At runtime the level grows with XP (M6).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "1"))
 	int32 StartingLevel = 1;
+
+	// XP per level and the skills each level unlocks (DA_SG_HeroProgression).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Progression")
+	TObjectPtr<USGHeroProgression> Progression;
+
+	// Worn from the start (hero AND beast slots).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Progression")
+	TArray<TObjectPtr<USGAccessoryDefinition>> StartingAccessories;
 
 	// This hero's permanent beast (Bible: one beast per hero, no swapping). BP_SGBeast_Rougarou for the slice.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
@@ -131,6 +194,16 @@ protected:
 private:
 	UPROPERTY(Transient)
 	TObjectPtr<ASGBeastActor> Beast;
+
+	/** Grants an ability spec for every skill unlocked at or below HeroLevel that isn't granted yet. */
+	TArray<const USGSkillDefinition*> GrantUnlockedSkills();
+
+	int32 HeroLevel = 1;
+	int32 XP = 0; // progress inside the current level
+
+	// Not a UPROPERTY: the skill assets are kept alive by Progression, which lists them.
+	TMap<const USGSkillDefinition*, FGameplayAbilitySpecHandle> SkillSpecs;
+	UPROPERTY(Transient) TMap<ESGAccessorySlot, FSGEquippedAccessory> Equipped;
 
 	void ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity);
 

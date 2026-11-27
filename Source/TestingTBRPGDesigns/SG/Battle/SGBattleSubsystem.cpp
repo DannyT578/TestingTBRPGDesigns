@@ -18,6 +18,9 @@
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Characters/SGCombatUnit.h"
 #include "SG/Combat/SGReactionComponent.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "SG/Data/SGEnemyDefinition.h"
+#include "SG/Progression/SGSkillDefinition.h"
 #include "SG/Combat/SGAimRing.h"
 #include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Characters/SGEnemyUnit.h"
@@ -46,9 +49,10 @@ namespace
 	};
 	constexpr int32 NumActions = UE_ARRAY_COUNT(ActionLabels);
 	constexpr int32 AttackActionIndex = 0;
+	constexpr int32 BeastSkillActionIndex = 1;
+	constexpr int32 SpiritSpecialActionIndex = 2;
 	constexpr int32 WaitActionIndex = 4; // Pass the turn without acting.
 
-	bool IsActionAvailable(int32 Index) { return Index == AttackActionIndex || Index == WaitActionIndex; }
 
 	const FText GameOverLabels[] = { LOCTEXT("Retry", "Retry battle"), LOCTEXT("Quit", "Quit") };
 	constexpr int32 NumGameOverOptions = UE_ARRAY_COUNT(GameOverLabels);
@@ -295,6 +299,7 @@ void USGBattleSubsystem::ReturnToExploration()
 	ASGEncounter* Encounter = ActiveEncounter.Get();
 
 	DestroyHUD();
+	ClearTimedBuffs();
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast();
@@ -361,6 +366,7 @@ void USGBattleSubsystem::RetryBattle()
 
 void USGBattleSubsystem::RestageForRetry()
 {
+	ClearTimedBuffs();
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast(); // it sank when the hero fell; BeginFight summons it again
@@ -382,6 +388,7 @@ void USGBattleSubsystem::Abort(const TCHAR* Reason)
 {
 	UE_LOG(LogSG, Error, TEXT("Battle aborted: %s"), Reason);
 	DestroyHUD();
+	ClearTimedBuffs();
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast();
@@ -498,18 +505,8 @@ void USGBattleSubsystem::NextTurn()
 		// Debug: play the hero's turn like an enemy turn (pause, then attack the first living enemy).
 		TurnState = ESGTurnState::EnemyThinking;
 		ShowMessage(FText::Format(LOCTEXT("AutoTurn", "{0}Your turn (auto battle)"), TurnPrefix));
-		GetWorld()->GetTimerManager().SetTimer(TurnTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
-		{
-			const TArray<ASGEnemyUnit*> Targets = GetLivingEnemies();
-			if (CurrentActor.IsValid() && Targets.Num() > 0)
-			{
-				BeginHeroAttack(Targets[0], /*bAutoAim*/ true);
-			}
-			else
-			{
-				EndTurn();
-			}
-		}), GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::PlayAutoTurn,
+			GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
 	}
 	else if (Next == GetHero())
 	{
@@ -578,10 +575,18 @@ void USGBattleSubsystem::BeginHeroAttack(ASGCombatUnit* Target, bool bInAutoAim)
 	{
 		return;
 	}
-	const USGAimRingConfig* Config = Hero->GetAimRingConfig();
+	// A damage skill may bring its own ring (a Spirit Special's ring sequence); otherwise the hero's.
+	const USGAimRingConfig* Config = PendingSkill && PendingSkill->AimRing ? PendingSkill->AimRing.Get() : Hero->GetAimRingConfig();
 	if (!Config)
 	{
-		ExecuteAttack(Hero, Target); // no ring set up: a plain hit
+		if (PendingSkill)
+		{
+			ExecuteSkill(GetSkillTargets(Target));
+		}
+		else
+		{
+			ExecuteAttack(Hero, Target); // no ring set up: a plain hit
+		}
 		return;
 	}
 
@@ -663,7 +668,11 @@ void USGBattleSubsystem::ResolveAim()
 		{
 			HUD->SetAimRing(FSGAimRingView()); // hide the ring; the pop-up keeps fading on its own
 		}
-		if (CurrentActor.IsValid() && AimTarget.IsValid())
+		if (CurrentActor.IsValid() && AimTarget.IsValid() && PendingSkill)
+		{
+			ExecuteSkill(GetSkillTargets(AimTarget.Get()), Multiplier, GradeTag);
+		}
+		else if (CurrentActor.IsValid() && AimTarget.IsValid())
 		{
 			ExecuteAttack(CurrentActor.Get(), AimTarget.Get(), Multiplier, GradeTag);
 		}
@@ -713,6 +722,8 @@ void USGBattleSubsystem::EndTurn()
 {
 	// Owed a bonus action (Perfect Defense): the same hero goes again before anyone else.
 	ASGCombatUnit* Ended = CurrentActor.Get();
+	TickTimedBuffs(Ended);
+	PendingSkill = nullptr;
 	bInBonusAction = false;
 	if (Ended && Ended == GetHero() && !Ended->IsDead() && HeroBonusActions > 0)
 	{
@@ -755,8 +766,9 @@ bool USGBattleSubsystem::CheckBattleOver()
 		{
 			DismissSeconds = Beast->Dismiss();
 		}
+		const float LevelUpHold = AwardVictoryXP();
 		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::FinishBattle,
-			FMath::Max(GetDefault<USGBattleSettings>()->VictoryHoldSeconds, DismissSeconds), false);
+			FMath::Max(GetDefault<USGBattleSettings>()->VictoryHoldSeconds + LevelUpHold, DismissSeconds), false);
 		return true;
 	}
 	return false;
@@ -780,6 +792,15 @@ void USGBattleSubsystem::HandleHealthChanged(const FOnAttributeChangeData& Chang
 	const bool bCritical = Change.GEModData->EffectSpec.GetSetByCallerMagnitude(SGTags::Data_Critical, false, 0.0f) > 0.0f;
 	const ASGCombatUnit* Attacker = CurrentActor.Get();
 
+	if (Delta > 0.0f)
+	{
+		// Healing (a Support skill).
+		const FText Healed = FText::Format(LOCTEXT("Healed", "{0} recovers {1} HP"), Victim->GetUnitDisplayName(),
+			FText::AsNumber(FMath::RoundToInt(Delta)));
+		UE_LOG(LogSG, Log, TEXT("%s (HP %.0f -> %.0f)"), *Healed.ToString(), Change.OldValue, Change.NewValue);
+		ShowMessage(Healed);
+		return;
+	}
 	const bool bReflected = Change.GEModData->EffectSpec.GetSetByCallerMagnitude(SGTags::Data_FlatDamage, false, -1.0f) >= 0.0f;
 	FText Message = bReflected
 		// The attacker hurt itself: a parried shot came back (M5 deflect).
@@ -814,9 +835,14 @@ void USGBattleSubsystem::HandleConfirm()
 	case ESGTurnState::AwaitingCommand:
 		if (MenuIndex == AttackActionIndex)
 		{
+			PendingSkill = nullptr;
 			TurnState = ESGTurnState::SelectingTarget;
 			TargetIndex = 0;
 			ShowMessage(LOCTEXT("PickTarget", "Choose a target"));
+		}
+		else if ((MenuIndex == BeastSkillActionIndex || MenuIndex == SpiritSpecialActionIndex) && IsActionAvailable(MenuIndex))
+		{
+			OpenSkillMenu(MenuIndex == SpiritSpecialActionIndex);
 		}
 		else if (MenuIndex == WaitActionIndex && CurrentActor.IsValid())
 		{
@@ -831,6 +857,10 @@ void USGBattleSubsystem::HandleConfirm()
 		{
 			ShowMessage(FText::Format(LOCTEXT("Locked", "{0} isn't available yet"), ActionLabels[MenuIndex]));
 		}
+		break;
+
+	case ESGTurnState::SelectingSkill:
+		ConfirmSkill();
 		break;
 
 	case ESGTurnState::SelectingTarget:
@@ -882,16 +912,28 @@ void USGBattleSubsystem::HandleCancel()
 	if (TurnState == ESGTurnState::Aiming && AimRing && !bAutoAim && !bAimResolved
 		&& AimRing->GetStepIndex() == 0 && AimRing->GetPhase() == USGAimRing::EPhase::WaitingForPress)
 	{
-		TurnState = ESGTurnState::SelectingTarget;
 		if (HUD)
 		{
 			HUD->SetAimRing(FSGAimRingView());
 		}
+		// An all-enemy skill had no target choice: back to the skill list instead.
+		if (PendingSkill && PendingSkill->Targeting != ESGSkillTargeting::SingleEnemy)
+		{
+			OpenSkillMenu(bSkillMenuIsSpecials);
+			return;
+		}
+		TurnState = ESGTurnState::SelectingTarget;
 		ShowMessage(LOCTEXT("PickTargetAgain", "Choose a target"));
 		return;
 	}
-	if (TurnState == ESGTurnState::SelectingTarget)
+	if (TurnState == ESGTurnState::SelectingTarget && PendingSkill)
 	{
+		OpenSkillMenu(bSkillMenuIsSpecials);
+		return;
+	}
+	if (TurnState == ESGTurnState::SelectingTarget || TurnState == ESGTurnState::SelectingSkill)
+	{
+		PendingSkill = nullptr;
 		TurnState = ESGTurnState::AwaitingCommand;
 		ShowMessage(LOCTEXT("YourTurnAgain", "Your turn"));
 	}
@@ -910,6 +952,13 @@ void USGBattleSubsystem::HandleNavigate(const FVector2D& Direction)
 	case ESGTurnState::SelectingTarget:
 		TargetIndex = Wrap(TargetIndex + (HorizontalStep != 0 ? HorizontalStep : VerticalStep), GetLivingEnemies().Num());
 		break;
+	case ESGTurnState::SelectingSkill:
+		SkillMenuIndex = Wrap(SkillMenuIndex + VerticalStep, SkillMenu.Num());
+		if (SkillMenu.IsValidIndex(SkillMenuIndex))
+		{
+			ShowMessage(SkillMenu[SkillMenuIndex]->Description); // the highlighted skill explains itself
+		}
+		break;
 	case ESGTurnState::GameOver:
 		MenuIndex = Wrap(MenuIndex + VerticalStep, NumGameOverOptions);
 		break;
@@ -917,6 +966,277 @@ void USGBattleSubsystem::HandleNavigate(const FVector2D& Direction)
 		return;
 	}
 	RefreshHUD();
+}
+
+// =============================================================================================
+// Skills (M6): Beast Skills and Spirit Specials
+// =============================================================================================
+
+bool USGBattleSubsystem::IsActionAvailable(int32 Index) const
+{
+	const ASGHeroCharacter* Hero = GetHero();
+	switch (Index)
+	{
+	case AttackActionIndex:
+	case WaitActionIndex:
+		return true;
+	case BeastSkillActionIndex:
+		return Hero && Hero->GetLearnedSkills(false).Num() > 0;
+	case SpiritSpecialActionIndex:
+		return Hero && Hero->GetLearnedSkills(true).Num() > 0;
+	default:
+		return false; // Item: stubbed for the slice (Bible)
+	}
+}
+
+void USGBattleSubsystem::OpenSkillMenu(bool bSpiritSpecials)
+{
+	const ASGHeroCharacter* Hero = GetHero();
+	if (!Hero)
+	{
+		return;
+	}
+	SkillMenu = Hero->GetLearnedSkills(bSpiritSpecials);
+	bSkillMenuIsSpecials = bSpiritSpecials;
+	SkillMenuIndex = FMath::Clamp(SkillMenuIndex, 0, FMath::Max(SkillMenu.Num() - 1, 0));
+	PendingSkill = nullptr;
+	TurnState = ESGTurnState::SelectingSkill;
+	ShowMessage(SkillMenu.IsValidIndex(SkillMenuIndex) ? SkillMenu[SkillMenuIndex]->Description : FText::GetEmpty());
+}
+
+void USGBattleSubsystem::ConfirmSkill()
+{
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Hero || !SkillMenu.IsValidIndex(SkillMenuIndex))
+	{
+		return;
+	}
+	const USGSkillDefinition* Skill = SkillMenu[SkillMenuIndex];
+	if (Hero->GetAttributes()->GetSpirit() + KINDA_SMALL_NUMBER < Skill->SpiritCost)
+	{
+		ShowMessage(FText::Format(LOCTEXT("NoSpirit", "Not enough Spirit for {0} - parry to fill the meter"), Skill->DisplayName));
+		return;
+	}
+	PendingSkill = Skill;
+	const TArray<ASGEnemyUnit*> Living = GetLivingEnemies();
+	switch (Skill->Targeting)
+	{
+	case ESGSkillTargeting::SingleEnemy:
+		TurnState = ESGTurnState::SelectingTarget;
+		TargetIndex = 0;
+		ShowMessage(FText::Format(LOCTEXT("PickSkillTarget", "{0}: choose a target"), Skill->DisplayName));
+		break;
+	case ESGSkillTargeting::AllEnemies:
+		if (Living.Num() > 0)
+		{
+			// One ring for everyone, drawn on the middle enemy (the beast leaps there too).
+			BeginHeroAttack(Living[Living.Num() / 2], /*bAutoAim*/ false);
+		}
+		break;
+	case ESGSkillTargeting::Self:
+		ExecuteSkill({ Hero });
+		break;
+	}
+}
+
+TArray<ASGCombatUnit*> USGBattleSubsystem::GetSkillTargets(ASGCombatUnit* Picked) const
+{
+	TArray<ASGCombatUnit*> Out;
+	if (PendingSkill && PendingSkill->Targeting == ESGSkillTargeting::AllEnemies)
+	{
+		for (ASGEnemyUnit* Enemy : GetLivingEnemies())
+		{
+			Out.Add(Enemy);
+		}
+	}
+	else if (Picked)
+	{
+		Out.Add(Picked);
+	}
+	return Out;
+}
+
+void USGBattleSubsystem::ExecuteSkill(const TArray<ASGCombatUnit*>& Targets, float AimMultiplier, FGameplayTag AimGrade)
+{
+	ASGHeroCharacter* Hero = GetHero();
+	const USGSkillDefinition* Skill = PendingSkill;
+	UAbilitySystemComponent* ASC = Hero ? Hero->GetAbilitySystemComponent() : nullptr;
+	const FGameplayAbilitySpecHandle Spec = Hero && Skill ? Hero->GetSkillSpec(Skill) : FGameplayAbilitySpecHandle();
+	TurnState = ESGTurnState::Acting;
+	if (!ASC || !Spec.IsValid() || Targets.Num() == 0)
+	{
+		EndTurn();
+		return;
+	}
+
+	TArray<AActor*> TargetActors;
+	for (ASGCombatUnit* Target : Targets)
+	{
+		TargetActors.Add(Target);
+	}
+	FGameplayEventData Payload;
+	Payload.EventTag = SGTags::Event_Action_Skill;
+	Payload.Instigator = Hero;
+	Payload.Target = TargetActors[0];
+	Payload.TargetData = UAbilitySystemBlueprintLibrary::AbilityTargetDataFromActorArray(TargetActors, /*OneTargetPerHandle*/ false);
+	Payload.EventMagnitude = AimMultiplier;
+	if (AimGrade.IsValid())
+	{
+		Payload.InstigatorTags.AddTag(AimGrade);
+	}
+
+	ShowMessage(FText::Format(LOCTEXT("UsesSkill", "{0}{1} - {2}!"), PendingGradeLabel.IsEmpty() ? FText::GetEmpty()
+		: FText::Format(LOCTEXT("GradePrefix", "{0}   "), PendingGradeLabel), Hero->GetBeast() ? Hero->GetBeast()->GetBeastName() : Hero->GetUnitDisplayName(),
+		Skill->DisplayName));
+	// Runs THIS skill's spec only (an event trigger tag would fire every granted skill).
+	const bool bStarted = ASC->TriggerAbilityFromGameplayEvent(Spec, ASC->AbilityActorInfo.Get(), SGTags::Event_Action_Skill, &Payload, *ASC);
+	if (!bStarted)
+	{
+		UE_LOG(LogSG, Warning, TEXT("Skill %s did not start (cost or block)."), *Skill->GetName());
+		ShowMessage(FText::Format(LOCTEXT("SkillFailed", "{0} can't be used now"), Skill->DisplayName));
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn, GetDefault<USGBattleSettings>()->TurnGapSeconds, false);
+	}
+}
+
+void USGBattleSubsystem::RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label)
+{
+	if (!Owner || !Effect.IsValid())
+	{
+		return;
+	}
+	FSGTimedBuff& Buff = TimedBuffs.AddDefaulted_GetRef();
+	Buff.Owner = Owner;
+	Buff.Effect = Effect;
+	// +1: the turn the buff is cast on ends right after it, and that one shouldn't count.
+	Buff.TurnsLeft = Turns + 1;
+	Buff.Label = Label;
+	UE_LOG(LogSG, Log, TEXT("Buff %s on %s for %d turn(s)"), *Label.ToString(), *Owner->GetName(), Turns);
+}
+
+void USGBattleSubsystem::TickTimedBuffs(ASGCombatUnit* TurnOwner)
+{
+	for (int32 Index = TimedBuffs.Num() - 1; Index >= 0; --Index)
+	{
+		FSGTimedBuff& Buff = TimedBuffs[Index];
+		if (Buff.Owner.Get() != TurnOwner)
+		{
+			continue;
+		}
+		if (--Buff.TurnsLeft <= 0)
+		{
+			if (UAbilitySystemComponent* ASC = TurnOwner ? TurnOwner->GetAbilitySystemComponent() : nullptr)
+			{
+				ASC->RemoveActiveGameplayEffect(Buff.Effect);
+			}
+			UE_LOG(LogSG, Log, TEXT("Buff %s on %s wore off"), *Buff.Label.ToString(), *GetNameSafe(TurnOwner));
+			TimedBuffs.RemoveAt(Index);
+		}
+	}
+}
+
+void USGBattleSubsystem::ClearTimedBuffs()
+{
+	for (const FSGTimedBuff& Buff : TimedBuffs)
+	{
+		if (ASGCombatUnit* Owner = Buff.Owner.Get())
+		{
+			Owner->GetAbilitySystemComponent()->RemoveActiveGameplayEffect(Buff.Effect);
+		}
+	}
+	TimedBuffs.Reset();
+}
+
+void USGBattleSubsystem::PlayAutoTurn()
+{
+	ASGHeroCharacter* Hero = GetHero();
+	const TArray<ASGEnemyUnit*> Living = GetLivingEnemies();
+	if (!Hero || !CurrentActor.IsValid() || Living.Num() == 0)
+	{
+		EndTurn();
+		return;
+	}
+	// A simple player: Spirit Special when affordable, heal when hurt, otherwise alternate a beast attack
+	// skill (if affordable) with plain attacks. Exercises every path with the real rules.
+	const float Spirit = Hero->GetAttributes()->GetSpirit();
+	const float HealthShare = Hero->GetAttributes()->GetHealth() / FMath::Max(Hero->GetAttributes()->GetMaxHealth(), 1.0f);
+	const USGSkillDefinition* Choice = nullptr;
+	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(true))
+	{
+		if (Spirit >= Skill->SpiritCost)
+		{
+			Choice = Skill;
+		}
+	}
+	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(false))
+	{
+		if (Choice || Spirit < Skill->SpiritCost)
+		{
+			continue;
+		}
+		const bool bHeal = Skill->Effect == ESGSkillEffect::Heal && HealthShare < 0.5f;
+		const bool bBuff = Skill->Effect == ESGSkillEffect::Buff && Round == 1;
+		const bool bStrike = Skill->Effect == ESGSkillEffect::Damage && Round % 2 == 0;
+		if (bHeal || bBuff || bStrike)
+		{
+			Choice = Skill;
+		}
+	}
+	PendingSkill = Choice;
+	if (!Choice)
+	{
+		BeginHeroAttack(Living[0], /*bAutoAim*/ true);
+		return;
+	}
+	UE_LOG(LogSG, Log, TEXT("Auto battle uses %s"), *Choice->GetName());
+	if (Choice->Targeting == ESGSkillTargeting::Self)
+	{
+		ExecuteSkill({ Hero });
+	}
+	else
+	{
+		BeginHeroAttack(Living[Choice->Targeting == ESGSkillTargeting::AllEnemies ? Living.Num() / 2 : 0], /*bAutoAim*/ true);
+	}
+}
+
+float USGBattleSubsystem::AwardVictoryXP()
+{
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Hero)
+	{
+		return 0.0f;
+	}
+	int32 Earned = 0;
+	for (const ASGEnemyUnit* Enemy : SpawnedEnemies)
+	{
+		if (Enemy && Enemy->GetDefinition())
+		{
+			Earned += Enemy->GetDefinition()->XPRewardPerLevel * Enemy->GetUnitLevel();
+		}
+	}
+	const FSGLevelUpReport Report = Hero->AddXP(Earned);
+	ShowMessage(FText::Format(LOCTEXT("VictoryXP", "VICTORY     +{0} XP"), FText::AsNumber(Earned)));
+	if (!Report.LeveledUp())
+	{
+		return 0.0f;
+	}
+	FString Learned;
+	for (const USGSkillDefinition* Skill : Report.NewSkills)
+	{
+		Learned += (Learned.IsEmpty() ? TEXT("") : TEXT(", ")) + Skill->DisplayName.ToString();
+	}
+	const FText LevelText = Learned.IsEmpty()
+		? FText::Format(LOCTEXT("LevelUp", "LEVEL UP!  Lv{0}"), FText::AsNumber(Report.NewLevel))
+		: FText::Format(LOCTEXT("LevelUpSkills", "LEVEL UP!  Lv{0}  -  learned {1}"), FText::AsNumber(Report.NewLevel), FText::FromString(Learned));
+	const float Delay = GetDefault<USGBattleSettings>()->VictoryHoldSeconds * 0.6f;
+	GetWorld()->GetTimerManager().SetTimer(FlowTimer, FTimerDelegate::CreateWeakLambda(this, [this, LevelText]()
+	{
+		ShowMessage(LevelText);
+		if (HUD && GetHero())
+		{
+			HUD->ShowPopup(LOCTEXT("LevelUpPopup", "LEVEL UP!"), FLinearColor(1.0f, 0.82f, 0.25f), GetHero());
+		}
+	}), Delay, false);
+	return GetDefault<USGBattleSettings>()->LevelUpHoldSeconds;
 }
 
 void USGBattleSubsystem::HandleReaction(const FGameplayTag& ReactionType)
@@ -1197,7 +1517,8 @@ void USGBattleSubsystem::RefreshHUD()
 	if (const ASGHeroCharacter* Hero = GetHero())
 	{
 		const USGAttributeSet* A = Hero->GetAttributes();
-		HUD->SetHeroStatus(Hero->GetUnitDisplayName(), A->GetHealth(), A->GetMaxHealth(), A->GetSpirit(), A->GetMaxSpirit());
+		HUD->SetHeroStatus(FText::Format(LOCTEXT("HeroLevel", "{0}  Lv{1}"), Hero->GetUnitDisplayName(), FText::AsNumber(Hero->GetHeroLevel())),
+			A->GetHealth(), A->GetMaxHealth(), A->GetSpirit(), A->GetMaxSpirit());
 	}
 
 	// Enemy list, with the target marker while choosing.
@@ -1232,10 +1553,20 @@ void USGBattleSubsystem::RefreshHUD()
 		}
 		HUD->SetMenu(Title, Entries, MenuIndex);
 	}
+	else if (TurnState == ESGTurnState::SelectingSkill)
+	{
+		const float Spirit = GetHero() ? GetHero()->GetAttributes()->GetSpirit() : 0.0f;
+		for (const USGSkillDefinition* Skill : SkillMenu)
+		{
+			Entries.Add(MakeEntry(Skill->GetMenuLabel(), Spirit + KINDA_SMALL_NUMBER >= Skill->SpiritCost));
+		}
+		HUD->SetMenu(bSkillMenuIsSpecials ? LOCTEXT("SpecialsTitle", "Spirit Specials") : LOCTEXT("SkillsTitle", "Beast Skills"),
+			Entries, SkillMenuIndex);
+	}
 	else if (TurnState == ESGTurnState::SelectingTarget)
 	{
 		HUD->SetMenu(LOCTEXT("TargetHelp", "Left / Right: target     Confirm: attack     Cancel: back"),
-			{ MakeEntry(LOCTEXT("Attack", "Attack"), true) }, 0);
+			{ MakeEntry(PendingSkill ? PendingSkill->DisplayName : LOCTEXT("Attack", "Attack"), true) }, 0);
 	}
 	else if (TurnState == ESGTurnState::GameOver)
 	{

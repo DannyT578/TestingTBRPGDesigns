@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputMappingContext.h"
 #include "SG/Core/SGLog.h"
+#include "SG/UI/SGToastWidget.h"
 
 namespace
 {
@@ -165,4 +166,19 @@ void ASGPlayerController::RemoveContexts(const TArray<FSGInputContextEntry>& Con
 			InputSubsystem->RemoveMappingContext(Entry.Context);
 		}
 	}
+}
+
+void ASGPlayerController::ShowToast(const FText& Message, float Seconds)
+{
+	if (!Toast)
+	{
+		Toast = CreateWidget<USGToastWidget>(this, USGToastWidget::StaticClass());
+		if (!Toast)
+		{
+			return;
+		}
+		Toast->AddToViewport(/*ZOrder*/ 50);
+	}
+	Toast->Show(Message, Seconds);
+	UE_LOG(LogSG, Log, TEXT("Toast: %s"), *Message.ToString());
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "ActiveGameplayEffectHandle.h"
 #include "SGBattleSubsystem.generated.h"
 
 class APlayerController;
@@ -18,10 +19,20 @@ class ULevelStreamingDynamic;
 class USGAimRing;
 class USGBattleHUD;
 class USGBattleTransition;
+class USGSkillDefinition;
 struct FOnAttributeChangeData;
 struct FSGReactionNotice;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGBattleEvent, ASGEncounter*, Encounter);
+
+/** A buff that lasts a number of its owner's turns (GE durations are in seconds, so the battle counts). */
+struct FSGTimedBuff
+{
+	TWeakObjectPtr<ASGCombatUnit> Owner;
+	FActiveGameplayEffectHandle Effect;
+	int32 TurnsLeft = 0;
+	FText Label;
+};
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGTurnEvent, ASGCombatUnit*, Unit);
 
 /** Where the battle flow is, from the world's point of view. */
@@ -41,7 +52,8 @@ enum class ESGTurnState : uint8
 {
 	None,             // between turns / not fighting
 	AwaitingCommand,  // hero's turn: action menu open
-	SelectingTarget,  // hero picked Attack: choosing an enemy
+	SelectingSkill,   // hero picked Beast Skill / Spirit Special: choosing which (M6)
+	SelectingTarget,  // hero picked Attack (or a single-target skill): choosing an enemy
 	Aiming,           // hero picked a target: the aim ring is up (M4)
 	EnemyThinking,    // short pause before an enemy acts
 	Acting,           // an ability is playing out
@@ -99,6 +111,9 @@ public:
 	/** A reaction button (Parry) was pressed. Only counts while an enemy is acting. */
 	void HandleReaction(const FGameplayTag& ReactionType);
 
+	/** A skill applied a buff to Owner that lasts Turns of Owner's turns (removed by the battle, M6). */
+	void RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label);
+
 	// Fires when the battle is visible and ready (after the reveal), not when it is requested.
 	UPROPERTY(BlueprintAssignable, Category = "Battle")
 	FSGBattleEvent OnBattleStarted;
@@ -136,6 +151,20 @@ private:
 	void NextTurn();
 	void EnemyAct();
 	void ExecuteAttack(ASGCombatUnit* Attacker, ASGCombatUnit* Target, float AimMultiplier = 1.0f, FGameplayTag AimGrade = FGameplayTag());
+
+	// ---- Skills (M6) ----
+	bool IsActionAvailable(int32 Index) const;
+	void OpenSkillMenu(bool bSpiritSpecials);
+	void ConfirmSkill();
+	/** Runs PendingSkill's granted ability on Targets with the aim result. */
+	void ExecuteSkill(const TArray<ASGCombatUnit*>& Targets, float AimMultiplier = 1.0f, FGameplayTag AimGrade = FGameplayTag());
+	TArray<ASGCombatUnit*> GetSkillTargets(ASGCombatUnit* Picked) const;
+	void TickTimedBuffs(ASGCombatUnit* TurnOwner);
+	void ClearTimedBuffs();
+	/** Debug auto battle: picks Attack or a skill like a simple player would. */
+	void PlayAutoTurn();
+	/** Victory: XP for the defeated formation; returns extra seconds to hold the screen for a level-up. */
+	float AwardVictoryXP();
 
 	// ---- Aim ring (M4) ----
 	/** Hero attacks Target: through the aim ring if the hero has one, otherwise straight away. */
@@ -196,6 +225,13 @@ private:
 	bool bInBonusAction = false;
 	int32 MenuIndex = 0;
 	int32 TargetIndex = 0;
+
+	// Skill choice (M6): the open list, the highlighted entry, and the skill chosen for this turn.
+	TArray<const USGSkillDefinition*> SkillMenu;
+	bool bSkillMenuIsSpecials = false;
+	int32 SkillMenuIndex = 0;
+	UPROPERTY() TObjectPtr<const USGSkillDefinition> PendingSkill;
+	TArray<FSGTimedBuff> TimedBuffs;
 	FText LastMessage;
 
 	// Aim ring state for the current hero attack.

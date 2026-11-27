@@ -54,7 +54,9 @@ void ASGCombatUnit::InitializeStats(const FSGUnitStats& BaseStats, const FSGUnit
 	// Max values first, so the Health/Spirit clamps in USGAttributeSet see the right maximum.
 	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetMaxHealthAttribute(), Stats.MaxHealth);
 	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetMaxSpiritAttribute(), Stats.MaxSpirit);
-	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetHealthAttribute(), Stats.MaxHealth);
+	// Full health = the CURRENT MaxHealth, which includes active bonuses (equipped accessories, M6).
+	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetHealthAttribute(),
+		AbilitySystem->GetNumericAttribute(USGAttributeSet::GetMaxHealthAttribute()));
 	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetSpiritAttribute(), 0.0f);
 	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetAttackAttribute(), Stats.Attack);
 	AbilitySystem->SetNumericAttributeBase(USGAttributeSet::GetDefenseAttribute(), Stats.Defense);

@@ -12,6 +12,12 @@
 #include "SG/Beasts/SGBeastActor.h"
 #include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Combat/SGReactionComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "SG/Abilities/SGSkillAbility.h"
+#include "SG/Abilities/SGStatEffects.h"
+#include "SG/Progression/SGAccessoryDefinition.h"
+#include "SG/Progression/SGHeroProgression.h"
+#include "SG/Progression/SGSkillDefinition.h"
 #include "SG/Core/SGGameplayTags.h"
 #include "SG/Core/SGLog.h"
 
@@ -59,7 +65,9 @@ void ASGHeroCharacter::BeginPlay()
 {
 	Super::BeginPlay(); // ASGCombatUnit initializes the ASC first
 
-	InitializeStats(BaseStats, StatGrowthPerLevel, StartingLevel);
+	HeroLevel = FMath::Max(StartingLevel, 1);
+	InitializeStats(BaseStats, StatGrowthPerLevel, HeroLevel);
+	GrantUnlockedSkills();
 
 	if (BeastClass)
 	{
@@ -77,6 +85,13 @@ void ASGHeroCharacter::BeginPlay()
 	{
 		UE_LOG(LogSG, Warning, TEXT("%s has no BeastClass: battles will run without a beast."), *GetName());
 	}
+
+	// After the beast exists: beast accessories attach to its mesh. Then refill HP so the bonuses count.
+	for (const USGAccessoryDefinition* Accessory : StartingAccessories)
+	{
+		Equip(Accessory);
+	}
+	InitializeStats(BaseStats, StatGrowthPerLevel, HeroLevel);
 
 	Reactions->OnReaction.AddUObject(this, &ASGHeroCharacter::HandleReactionNotice);
 	Reactions->OnIncomingAttackEnded.AddUObject(this, &ASGHeroCharacter::HandleIncomingAttackEnded);
@@ -134,6 +149,23 @@ void ASGHeroCharacter::BeginAttackPresentation(AActor* Target, float& OutImpactS
 	Beast->JoinAttack(Target, OutImpactSeconds, OutTotalSeconds);
 }
 
+void ASGHeroCharacter::BeginSupportPresentation(UAnimationAsset* BeastAnimation, float& OutImpactSeconds, float& OutTotalSeconds)
+{
+	OutImpactSeconds = AttackImpactSeconds;
+	OutTotalSeconds = FMath::Max(AttackTotalSeconds, AttackImpactSeconds);
+	if (CommandBeastAnim && GetMesh() && GetMesh()->GetAnimInstance())
+	{
+		GetMesh()->GetAnimInstance()->PlaySlotAnimationAsDynamicMontage(CommandBeastAnim, CommandBeastSlot, 0.15f, 0.25f, CommandBeastPlayRate);
+	}
+	const float Length = Beast ? Beast->PlaySupportAnimation(BeastAnimation) : 0.0f;
+	if (Length > 0.0f)
+	{
+		// The skill takes hold at the peak of the roar.
+		OutImpactSeconds = Length * 0.45f;
+		OutTotalSeconds = Length;
+	}
+}
+
 const USGAimRingConfig* ASGHeroCharacter::GetAimRingConfig() const
 {
 	return AimRing;
@@ -168,7 +200,147 @@ void ASGHeroCharacter::ResetToStartingStats()
 {
 	ClearDead();
 	AbilitySystem->SetLooseGameplayTagCount(SGTags::State_PerfectDefense, 0); // a retry starts clean
-	InitializeStats(BaseStats, StatGrowthPerLevel, StartingLevel);
+	InitializeStats(BaseStats, StatGrowthPerLevel, HeroLevel);
+}
+
+// =============================================================================================
+// Progression (M6)
+// =============================================================================================
+
+int32 ASGHeroCharacter::GetXPToNext() const
+{
+	return Progression ? Progression->GetXPToNext(HeroLevel) : 0;
+}
+
+FSGLevelUpReport ASGHeroCharacter::AddXP(int32 Amount)
+{
+	FSGLevelUpReport Report;
+	Report.OldLevel = HeroLevel;
+	XP += FMath::Max(Amount, 0);
+	while (Progression && HeroLevel < Progression->GetMaxLevel() && XP >= GetXPToNext())
+	{
+		XP -= GetXPToNext();
+		++HeroLevel;
+		Report.NewSkills.Append(GrantUnlockedSkills());
+	}
+	if (Progression && HeroLevel >= Progression->GetMaxLevel())
+	{
+		XP = 0; // capped
+	}
+	Report.NewLevel = HeroLevel;
+	if (Report.LeveledUp())
+	{
+		// New stats at the new level, full HP (a level-up heals).
+		InitializeStats(BaseStats, StatGrowthPerLevel, HeroLevel);
+		UE_LOG(LogSG, Log, TEXT("%s LEVEL UP %d -> %d (%d new skill(s))"), *GetName(), Report.OldLevel, Report.NewLevel, Report.NewSkills.Num());
+	}
+	UE_LOG(LogSG, Log, TEXT("%s +%d XP -> Lv%d, %d/%d"), *GetName(), Amount, HeroLevel, XP, GetXPToNext());
+	return Report;
+}
+
+TArray<const USGSkillDefinition*> ASGHeroCharacter::GrantUnlockedSkills()
+{
+	TArray<const USGSkillDefinition*> Granted;
+	if (!Progression)
+	{
+		return Granted;
+	}
+	for (const USGSkillDefinition* Skill : Progression->Skills)
+	{
+		if (Skill && Skill->UnlockLevel <= HeroLevel && !SkillSpecs.Contains(Skill))
+		{
+			// One spec per skill; the skill asset rides on the spec as its SourceObject (see USGSkillAbility).
+			FGameplayAbilitySpec Spec(USGSkillAbility::StaticClass(), HeroLevel, INDEX_NONE, const_cast<USGSkillDefinition*>(Skill));
+			SkillSpecs.Add(Skill, AbilitySystem->GiveAbility(Spec));
+			Granted.Add(Skill);
+			UE_LOG(LogSG, Log, TEXT("%s learned %s (Lv%d)"), *GetName(), *Skill->GetName(), Skill->UnlockLevel);
+		}
+	}
+	return Granted;
+}
+
+TArray<const USGSkillDefinition*> ASGHeroCharacter::GetLearnedSkills(bool bSpiritSpecials) const
+{
+	TArray<const USGSkillDefinition*> Out;
+	if (Progression)
+	{
+		for (const USGSkillDefinition* Skill : Progression->Skills)
+		{
+			if (Skill && SkillSpecs.Contains(Skill) && Skill->IsSpiritSpecial() == bSpiritSpecials)
+			{
+				Out.Add(Skill);
+			}
+		}
+	}
+	return Out;
+}
+
+FGameplayAbilitySpecHandle ASGHeroCharacter::GetSkillSpec(const USGSkillDefinition* Skill) const
+{
+	const FGameplayAbilitySpecHandle* Handle = SkillSpecs.Find(Skill);
+	return Handle ? *Handle : FGameplayAbilitySpecHandle();
+}
+
+// =============================================================================================
+// Accessories (M6)
+// =============================================================================================
+
+const USGAccessoryDefinition* ASGHeroCharacter::GetEquipped(ESGAccessorySlot Slot) const
+{
+	const FSGEquippedAccessory* Entry = Equipped.Find(Slot);
+	return Entry ? Entry->Definition.Get() : nullptr;
+}
+
+void ASGHeroCharacter::Equip(const USGAccessoryDefinition* Accessory)
+{
+	if (!Accessory)
+	{
+		return;
+	}
+	// Take off whatever is in the slot first: its stats and its mesh.
+	if (FSGEquippedAccessory* Old = Equipped.Find(Accessory->Slot))
+	{
+		AbilitySystem->RemoveActiveGameplayEffect(Old->Effect);
+		if (Old->MeshComponent)
+		{
+			Old->MeshComponent->DestroyComponent();
+		}
+		Equipped.Remove(Accessory->Slot);
+	}
+
+	FSGEquippedAccessory Entry;
+	Entry.Definition = const_cast<USGAccessoryDefinition*>(Accessory);
+
+	// Stats: one infinite effect per accessory, so unequipping is just removing it.
+	FGameplayEffectSpecHandle Spec = AbilitySystem->MakeOutgoingSpec(USGAccessoryEffect::StaticClass(), 1.0f, AbilitySystem->MakeEffectContext());
+	if (Spec.IsValid())
+	{
+		const FSGUnitStats& B = Accessory->StatBonus;
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_MaxHealth, B.MaxHealth);
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_Attack, B.Attack);
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_Defense, B.Defense);
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_Speed, B.Speed);
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_Luck, B.Luck);
+		Spec.Data->SetSetByCallerMagnitude(SGTags::Data_Stat_MaxSpirit, B.MaxSpirit);
+		Entry.Effect = AbilitySystem->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+	}
+
+	// Visual: a static mesh on a bone of the hero or the beast. Attached to the beast, it hides and
+	// rises with it (the beast hides its whole actor).
+	USkeletalMeshComponent* Body = Accessory->IsBeastSlot() ? (Beast ? Beast->GetMesh() : nullptr) : GetMesh();
+	if (Accessory->Mesh && Body)
+	{
+		UStaticMeshComponent* MeshComponent = NewObject<UStaticMeshComponent>(Accessory->IsBeastSlot() ? static_cast<AActor*>(Beast) : this);
+		MeshComponent->SetStaticMesh(Accessory->Mesh);
+		MeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		MeshComponent->SetupAttachment(Body, Accessory->AttachBone);
+		MeshComponent->SetRelativeTransform(Accessory->AttachOffset);
+		MeshComponent->RegisterComponent();
+		Entry.MeshComponent = MeshComponent;
+	}
+	Equipped.Add(Accessory->Slot, Entry);
+	UE_LOG(LogSG, Log, TEXT("%s equipped %s (%s) on %s"), *GetName(), *Accessory->GetName(), *Accessory->DescribeBonus().ToString(),
+		*Accessory->AttachBone.ToString());
 }
 
 void ASGHeroCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)

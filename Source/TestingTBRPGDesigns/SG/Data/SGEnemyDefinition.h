@@ -34,6 +34,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
 	FSGUnitStats StatGrowthPerLevel;
 
+	// XP the hero earns for defeating one of these, per enemy level (M6).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0"))
+	int32 XPRewardPerLevel = 10;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Visuals")
 	TObjectPtr<USkeletalMesh> Mesh;
 

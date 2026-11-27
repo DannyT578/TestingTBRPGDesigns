@@ -62,6 +62,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Play Mode")
 	ESGPlayMode GetPlayMode() const { return PlayMode; }
 
+	/** A short notice at the top of the screen (pickups, story beats). */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void ShowToast(const FText& Message, float Seconds = 4.0f);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
@@ -103,4 +107,6 @@ private:
 	void RemoveContexts(const TArray<FSGInputContextEntry>& Contexts);
 
 	ESGPlayMode PlayMode = ESGPlayMode::Exploration;
+
+	UPROPERTY(Transient) TObjectPtr<class USGToastWidget> Toast;
 };

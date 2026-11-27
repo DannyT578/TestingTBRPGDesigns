@@ -60,6 +60,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Turns", meta = (ClampMin = "0", Units = "s"))
 	float VictoryHoldSeconds = 1.5f;
 
+	// Extra time on the victory screen when the hero levels up, so the new skills can be read (M6).
+	UPROPERTY(Config, EditAnywhere, Category = "Turns", meta = (ClampMin = "0", Units = "s"))
+	float LevelUpHoldSeconds = 2.5f;
+
 	// Heal the hero to full after a win. There are no items yet (Item is stubbed), so without this
 	// every fight would chip away at HP with no way back.
 	UPROPERTY(Config, EditAnywhere, Category = "Turns")

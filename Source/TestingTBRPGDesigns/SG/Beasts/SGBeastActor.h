@@ -74,6 +74,11 @@ public:
 	 */
 	void JoinAttack(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds);
 
+	/** A support/defend skill: the beast plays Animation in place (a roar). Returns its length (0 = none). */
+	float PlaySupportAnimation(UAnimationAsset* Animation);
+
+	USkeletalMeshComponent* GetMesh() const { return Mesh; }
+
 	/** The hero (= the unit) was hit: the beast flinches. */
 	void PlayHitReaction();
 
