@@ -10,6 +10,10 @@
 #include "InputMappingContext.h"
 #include "SG/Core/SGLog.h"
 #include "SG/UI/SGToastWidget.h"
+#include "SG/UI/SGScreenWidget.h"
+#include "SG/Core/SGBattleSettings.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 
 namespace
 {
@@ -27,6 +31,10 @@ void ASGPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 	AddContexts(ContextsFor(PlayMode));
+	if (IsLocalController() && !GetDefault<USGBattleSettings>()->bSkipTitleScreen)
+	{
+		ShowTitleScreen();
+	}
 }
 
 void ASGPlayerController::SetupInputComponent()
@@ -62,6 +70,11 @@ void ASGPlayerController::SetupInputComponent()
 
 void ASGPlayerController::HandleConfirm()
 {
+	if (PlayMode == ESGPlayMode::Menu)
+	{
+		ConfirmScreen();
+		return;
+	}
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
 		Battle->HandleConfirm();
@@ -94,6 +107,17 @@ void ASGPlayerController::HandleCancel()
 
 void ASGPlayerController::HandleNavigate(const FInputActionValue& Value)
 {
+	if (PlayMode == ESGPlayMode::Menu)
+	{
+		const float Y = Value.Get<FVector2D>().Y;
+		if (Screen && FMath::Abs(Y) > 0.5f)
+		{
+			ScreenIndex += Y > 0.0f ? -1 : 1; // up = previous entry
+			ScreenIndex = (ScreenIndex % Screen->GetNumEntries() + Screen->GetNumEntries()) % Screen->GetNumEntries();
+			Screen->SetSelected(ScreenIndex);
+		}
+		return;
+	}
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
 		Battle->HandleNavigate(Value.Get<FVector2D>());
@@ -126,8 +150,90 @@ void ASGPlayerController::SetPlayMode(ESGPlayMode NewMode)
 
 const TArray<FSGInputContextEntry>& ASGPlayerController::ContextsFor(ESGPlayMode Mode) const
 {
-	return Mode == ESGPlayMode::Battle ? BattleContexts : ExplorationContexts;
+	// Menus use the battle contexts: they already map Confirm / Cancel / Navigate on keyboard and pad.
+	return Mode == ESGPlayMode::Exploration ? ExplorationContexts : BattleContexts;
 }
+
+// =============================================================================================
+// Title / end screens (M8)
+// =============================================================================================
+
+#define LOCTEXT_NAMESPACE "SGScreens"
+
+void ASGPlayerController::ShowTitleScreen()
+{
+	OpenScreen(EScreen::Title);
+}
+
+void ASGPlayerController::ShowEndScreen()
+{
+	OpenScreen(EScreen::End);
+}
+
+void ASGPlayerController::OpenScreen(EScreen Which)
+{
+	if (!Screen)
+	{
+		Screen = CreateWidget<USGScreenWidget>(this, USGScreenWidget::StaticClass());
+		if (!Screen)
+		{
+			return;
+		}
+	}
+	const FText Footer = LOCTEXT("Footer", "Up / Down  -  Confirm (Space / Enter / A)");
+	if (Which == EScreen::Title)
+	{
+		Screen->Setup(LOCTEXT("Title", "SHADOWBOUND GULF"),
+			LOCTEXT("Subtitle", "Beneath the bayou, the old machines wake.  Your shadow answers."),
+			{ LOCTEXT("Begin", "Begin"), LOCTEXT("QuitTitle", "Quit") }, Footer);
+	}
+	else
+	{
+		Screen->Setup(LOCTEXT("EndTitle", "THE ENGINE FALLS SILENT"),
+			LOCTEXT("EndSubtitle", "The Rougarou sinks back into your shadow.  The Gulf is quiet... for now.\nThanks for playing the Shadowbound Gulf slice."),
+			{ LOCTEXT("Again", "Play again"), LOCTEXT("QuitEnd", "Quit") }, Footer);
+	}
+	ActiveScreen = Which;
+	ScreenIndex = 0;
+	if (!Screen->IsInViewport())
+	{
+		Screen->AddToViewport(/*ZOrder*/ 100);
+	}
+	SetPlayMode(ESGPlayMode::Menu);
+	UE_LOG(LogSG, Log, TEXT("Screen opened: %s"), Which == EScreen::Title ? TEXT("title") : TEXT("end"));
+}
+
+void ASGPlayerController::CloseScreen()
+{
+	if (Screen)
+	{
+		Screen->RemoveFromParent();
+	}
+	ActiveScreen = EScreen::None;
+	SetPlayMode(ESGPlayMode::Exploration);
+}
+
+void ASGPlayerController::ConfirmScreen()
+{
+	const bool bQuit = ScreenIndex == 1;
+	if (bQuit)
+	{
+		UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+		return;
+	}
+	if (ActiveScreen == EScreen::Title)
+	{
+		CloseScreen();
+		ShowToast(LOCTEXT("Intro", "Touch a machine to fight.  Walk into charms to wear them."), 6.0f);
+	}
+	else
+	{
+		// Play again: reload the level (fresh hero, enemies back).
+		UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+	}
+}
+
+#undef LOCTEXT_NAMESPACE
 
 void ASGPlayerController::AddContexts(const TArray<FSGInputContextEntry>& Contexts)
 {

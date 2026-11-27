@@ -343,6 +343,19 @@ void USGBattleSubsystem::ReturnToExploration()
 	{
 		Transition->Reveal(Player, Settings->RevealSeconds);
 		Player->SetPlayMode(ESGPlayMode::Exploration);
+		if (Encounter && Encounter->IsFinalEncounter())
+		{
+			// The slice is over: a moment back in the (now quiet) dungeon, then the end screen.
+			const TWeakObjectPtr<ASGPlayerController> WeakPlayer = Player;
+			FTimerHandle EndTimer;
+			GetWorld()->GetTimerManager().SetTimer(EndTimer, FTimerDelegate::CreateWeakLambda(this, [WeakPlayer]()
+			{
+				if (WeakPlayer.IsValid())
+				{
+					WeakPlayer->ShowEndScreen();
+				}
+			}), Settings->RevealSeconds + 1.5f, false);
+		}
 	}
 
 	UE_LOG(LogSG, Log, TEXT("Battle END: victory. Back in exploration."));

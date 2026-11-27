@@ -16,9 +16,9 @@ These docs are written so you can reverse-engineer the project and learn to buil
 | M5 Parry (+ Perfect Defense, beast cover) | **Done** (2026-11-27), awaiting owner playtest. First playable demo = M0–M5 |
 | M6 Skills + progression + accessories | **Done** (2026-11-27) |
 | M7 Enemy variants + multi-phase boss | **Done** (2026-11-27) |
-| M8 Slice assembly | In progress |
+| M8 Slice assembly (4 fights, boss room, lighting, title/end screens) | **Done** (2026-11-27), awaiting owner playthrough |
 
-**Playable now:** open `L_SG_Dungeon01` (the editor's startup map) and press Play. Walk the greybox dungeon and touch the Siege minion in each encounter room. The screen shatters into the battle **stage**: room 1 is a lone Siege minion, room 2 (same model) is a three-minion ambush.
+**Playable now (the whole slice):** open `L_SG_Dungeon01` (the editor's startup map) and press Play. The title screen opens: choose **Begin**. Walk east through 4 rooms of the dungeon. Touch each machine to fight (3 fights, then the Xolotl Engine boss), and walk into the floating charms to wear them. Winning the boss fight shows the end screen. Battle keys: Space/Enter confirm (hold, then release for the aim ring), W/S or arrows to navigate, Backspace to cancel, **F / RB to parry**. See [Slice Flow](systems/Slice_Flow.md).
 
 When the stage appears, the **Rougarou** (Rampage stand-in) rises out of your shadow, linked to you by a long shadow on the floor. When you attack, your hero motions it on and it leaps at your target. It flinches when you're hit and sinks back into the shadow when the fight ends. **Wait** passes your turn.
 
@@ -31,7 +31,7 @@ The battle is turn-based:
 
 Controls: [Battle Flow → Controls](systems/Battle_Flow.md#controls-battle).
 
-System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md) · [Aim Ring](systems/Aim_Ring.md) · [Parry & Reactions](systems/Parry_and_Reactions.md) · [Skills, Progression & Accessories](systems/Skills_and_Progression.md) · [Enemies & Boss](systems/Enemies_and_Boss.md).
+System pages so far: [Exploration & Input](systems/Exploration_and_Input.md) · [Encounters & Formations](systems/Encounters_and_Formations.md) · [Battle Flow](systems/Battle_Flow.md) · [Beast](systems/Beast.md) · [Aim Ring](systems/Aim_Ring.md) · [Parry & Reactions](systems/Parry_and_Reactions.md) · [Skills, Progression & Accessories](systems/Skills_and_Progression.md) · [Enemies & Boss](systems/Enemies_and_Boss.md) · [Slice Flow](systems/Slice_Flow.md).
 
 ## Reading order
 

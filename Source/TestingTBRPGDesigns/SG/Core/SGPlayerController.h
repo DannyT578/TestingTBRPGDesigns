@@ -39,7 +39,8 @@ UENUM(BlueprintType)
 enum class ESGPlayMode : uint8
 {
 	Exploration,
-	Battle
+	Battle,
+	Menu // title / end screen (M8): menu input only, the world paused behind a veil
 };
 
 /**
@@ -61,6 +62,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Play Mode")
 	ESGPlayMode GetPlayMode() const { return PlayMode; }
+
+	/** Title screen (M8): shown at game start unless SGBattleSettings.bSkipTitleScreen. */
+	void ShowTitleScreen();
+
+	/** End screen (M8): shown after the final encounter is won. */
+	void ShowEndScreen();
 
 	/** A short notice at the top of the screen (pickups, story beats). */
 	UFUNCTION(BlueprintCallable, Category = "UI")
@@ -109,4 +116,13 @@ private:
 	ESGPlayMode PlayMode = ESGPlayMode::Exploration;
 
 	UPROPERTY(Transient) TObjectPtr<class USGToastWidget> Toast;
+
+	// ---- Menu screens (M8) ----
+	enum class EScreen : uint8 { None, Title, End };
+	void OpenScreen(EScreen Which);
+	void CloseScreen();
+	void ConfirmScreen();
+	UPROPERTY(Transient) TObjectPtr<class USGScreenWidget> Screen;
+	EScreen ActiveScreen = EScreen::None;
+	int32 ScreenIndex = 0;
 };

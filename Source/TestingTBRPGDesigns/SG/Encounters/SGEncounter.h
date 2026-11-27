@@ -34,6 +34,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Encounter")
 	bool IsDefeated() const { return bDefeated; }
 
+	/** Winning this encounter ends the slice (end screen, M8). */
+	bool IsFinalEncounter() const { return bFinalEncounter; }
+
 	/** Called by the battle flow after a win: hides the enemy and stops it triggering again. */
 	UFUNCTION(BlueprintCallable, Category = "Encounter")
 	void MarkDefeated();
@@ -59,6 +62,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Encounter")
 	TObjectPtr<USGBattleFormation> Formation;
 	// (Where the battle happens is decided by the formation's Stage - decision 0005.)
+
+	// The slice's last fight (the boss): winning it shows the end screen.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Encounter")
+	bool bFinalEncounter = false;
 
 private:
 	// Runtime state only. Respawn rules (QUESTIONS Q5) will reset this later.

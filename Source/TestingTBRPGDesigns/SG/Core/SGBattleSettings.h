@@ -91,6 +91,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Debug")
 	bool bShowReactionWindows = true;
 
+	// Starts straight in exploration (no title screen). For automated tests; keep off for play.
+	UPROPERTY(Config, EditAnywhere, Category = "Debug")
+	bool bSkipTitleScreen = false;
+
 	// ---- UI ----
 
 	// Battle HUD widget. Empty = the C++ greybox HUD (USGBattleHUD). A WBP_ subclass can restyle it.
