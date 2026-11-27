@@ -61,7 +61,7 @@ sequenceDiagram
 - **Turn states** (`ESGTurnState`, fight view): `AwaitingCommand`, `SelectingTarget`, `EnemyThinking`, `Acting`, `Victory`, `GameOver`.
 - **Turn order:** each round, living units are sorted by Speed (StableSort: the hero wins ties, enemies keep formation order). Dead units are skipped.
 - **An action** = a gameplay event `Event.Action.Attack` sent to the actor's ASC, with `Payload.Target`. It triggers `USGAttackAbility`:
-  1. Start the presentation: minions play their attack clip; the hero lunges, and its beast leaps at the target and sets the timing ([Beast](Beast.md)).
+  1. Start the presentation: minions play their attack clip; the hero stays put and gestures (it lunges only if it has no beast), and its beast leaps at the target and sets the timing ([Beast](Beast.md)).
   2. Wait the impact time, roll a crit from Luck, apply `USGDamageEffect` (SetByCaller multiplier and crit flag); the target flinches.
   3. Wait out the rest of the clip, then `EndAbility`.
 - **The subsystem only listens:** Health-change delegates (for damage messages and deaths) and `AbilityEndedCallbacks` (the next turn starts after `TurnGapSeconds`).
@@ -79,14 +79,15 @@ sequenceDiagram
 | Pacing | Project Settings → Turns (`EnemyThinkSeconds` 0.6, `TurnGapSeconds` 0.4, `VictoryHoldSeconds` 1.5, `bRestoreHeroAfterVictory`) |
 | Auto-play the hero (testing) | Project Settings → Debug → `bDebugAutoBattle` |
 | Enemy attack / hit / death clips, impact time | `DA_Enemy_*` → Battle |
-| Hero lunge, impact / total time | `BP_SGHero` → Combat → Presentation (overridden by the beast's leap timing while it's out) |
+| Hero lunge, impact / total time | `BP_SGHero` → Combat → Presentation (used only without a beast; the beast's leap timing wins while it's out) |
+| Hero "go!" gesture | `BP_SGHero` → Beast → `CommandBeastAnim` / `CommandBeastPlayRate` |
 | Beast summon / leap / look | `BP_SGBeast_Rougarou` (see [Beast](Beast.md)) |
 | Shard size | `BP_SGTransition_Shatter` → ShardCount |
 | Positions, camera framing | Drag the arrows / camera on `ARENA_Stage` in each stage map |
 
 ## Controls (battle)
 Navigate: W/S, arrows, left stick. Confirm: Space, Enter, gamepad A. Cancel: Backspace, Esc, gamepad B.
-Attack → Left/Right picks the target → Confirm. Beast Skill, Spirit Special and Item show as *(locked)*.
+Attack → Left/Right picks the target → Confirm. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*.
 In the editor, **Esc stops Play-In-Editor**, so cancel with Backspace or B there.
 
 ## Extending it

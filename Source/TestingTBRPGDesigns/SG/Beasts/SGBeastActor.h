@@ -9,13 +9,9 @@ class UAnimationAsset;
 class UDecalComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
-class UNiagaraComponent;
 class UNiagaraSystem;
 class USGClipAnimInstance;
 class USkeletalMeshComponent;
-class USplineComponent;
-class USplineMeshComponent;
-class UStaticMesh;
 
 /** What the beast is doing, as seen by the battle flow. */
 UENUM(BlueprintType)
@@ -41,9 +37,9 @@ enum class ESGBeastState : uint8
  *    below a world-space height, ShadowLineZ. While summoning, the line starts above the beast's head
  *    (pure shadow silhouette) and slides down to the feet; dismissing reverses it.
  *  - Shadow pools: two dark decals on the floor, one under the beast and one under the hero.
- *  - Tether: a spline from the hero's feet to the beast's base, re-shaped every frame. Dark spline-mesh
- *    segments give it a body; a Dynamic Spline FX 2 Niagara system flows along the same spline.
- *    When the beast leaps to attack, the tether stretches and arcs higher with the distance.
+ *  - Shadow link: a third, stretched decal on the floor from the hero's pool to the beast's, so the
+ *    hero's shadow visibly reaches out to the beast. It follows (and stretches with) the beast's leap.
+ *    Replaced an in-air spline tether (owner feedback 2026-11-27: read as a cord, not a shadow).
  *
  * Subclass in Blueprint (BP_SGBeast_Rougarou) to pick the mesh, animations, materials and tuning.
  */
@@ -109,13 +105,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UDecalComponent> HeroShadowPool;
 
-	// World-space spline (absolute transform at the origin, so local == world) re-shaped every frame.
+	// Long shadow on the floor joining the hero's pool to the beast's: the hero's shadow reaching out
+	// to the beast. Stretched and turned every frame, so it follows the beast's leap.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
-	TObjectPtr<USplineComponent> TetherSpline;
-
-	// Dynamic Spline FX 2 system; its Spline data interface reads TetherSpline (its attach parent).
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
-	TObjectPtr<UNiagaraComponent> TetherFX;
+	TObjectPtr<UDecalComponent> ShadowLink;
 
 	// ---- Identity ----
 
@@ -205,46 +198,25 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shadow", meta = (ClampMin = "1", Units = "cm"))
 	float HeroPoolRadius = 110.0f;
 
-	// ---- Tether ----
+	// ---- Shadow link (hero's shadow -> beast's shadow) ----
 
-	// Mesh bent along the spline for each segment (the engine cylinder: 100 cm wide, 100 cm along Z).
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether")
-	TObjectPtr<UStaticMesh> TetherMesh;
+	// Deferred decal material with a scalar parameter Opacity; UV.x runs along the link.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shadow Link")
+	TObjectPtr<UMaterialInterface> ShadowLinkMaterial;
 
-	// Translucent material with a scalar parameter Opacity.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether")
-	TObjectPtr<UMaterialInterface> TetherMaterial;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shadow Link", meta = (ClampMin = "1", Units = "cm"))
+	float ShadowLinkWidth = 110.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "1", ClampMax = "32"))
-	int32 TetherSegments = 10;
-
-	// Thickness at the hero end and at the beast end.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "cm"))
-	float TetherWidthAtHero = 10.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "cm"))
-	float TetherWidthAtBeast = 26.0f;
-
-	// Arc height = distance x this, capped at TetherMaxArc. The stretch reads as the arc grows.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0"))
-	float TetherArcPerDistance = 0.18f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "cm"))
-	float TetherMaxArc = 220.0f;
-
-	// The tether attaches this high above each end's floor point (the beast end: its hips, roughly).
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (Units = "cm"))
-	float TetherHeroEndHeight = 5.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tether", meta = (Units = "cm"))
-	float TetherBeastEndHeight = 60.0f;
+	// How far each end reaches into its pool, so the link and the pools read as one shadow.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shadow Link", meta = (ClampMin = "0", Units = "cm"))
+	float ShadowLinkOverlap = 60.0f;
 
 private:
 	enum class EAttackPhase : uint8 { None, Leaping, Striking, Returning };
 
 	void SetVisible(bool bVisible);
 	void UpdatePresentation(float Emergence);
-	void UpdateTether(float Opacity);
+	void UpdateShadowLink(float FloorZ);
 	void UpdateAttack(float DeltaSeconds);
 	float PlayOneShot(UAnimationAsset* Animation);
 	void ReturnToIdle();
@@ -267,8 +239,7 @@ private:
 	UPROPERTY() TObjectPtr<USGClipAnimInstance> ClipAnim;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> OverlayMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PoolMID;
-	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TetherMID;
-	UPROPERTY() TArray<TObjectPtr<USplineMeshComponent>> TetherPieces;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> LinkMID;
 
 	FTimerHandle IdleTimer;
 };

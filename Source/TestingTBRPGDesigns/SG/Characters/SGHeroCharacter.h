@@ -5,6 +5,7 @@
 #include "SGHeroCharacter.generated.h"
 
 class ASGBeastActor;
+class UAnimSequenceBase;
 class UCameraComponent;
 class UInputAction;
 class USpringArmComponent;
@@ -65,6 +66,18 @@ protected:
 	// This hero's permanent beast (Bible: one beast per hero, no swapping). BP_SGBeast_Rougarou for the slice.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
 	TSubclassOf<ASGBeastActor> BeastClass;
+
+	// Gesture the hero plays (in place) to send the beast in on Attack. Placeholder until a real
+	// "command" animation exists; unset = no gesture.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
+	TObjectPtr<UAnimSequenceBase> CommandBeastAnim;
+
+	// Anim Blueprint slot the gesture plays in.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
+	FName CommandBeastSlot = TEXT("DefaultSlot");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast", meta = (ClampMin = "0.1"))
+	float CommandBeastPlayRate = 1.0f;
 
 	void Move(const FInputActionValue& Value);
 	void Look(const FInputActionValue& Value);

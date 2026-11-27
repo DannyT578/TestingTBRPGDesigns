@@ -106,7 +106,7 @@ Counts per pack (asset registry, recursive):
 - **All four `HitReact_*` clips are additive** (mesh-space rotation offset), like every minion hit reaction. Only `KnockBack*` and `Stun_*` are full-body. Additive clips play through `USGClipAnimInstance` ([0006](decisions/0006-clip-anim-instance.md)).
 
 ### Beast VFX (M3)
-- Tether: Dynamic Spline FX 2 `/Game/SplineEffect2/Niagara/NS_Spline8` (smoke + ribbons) on the beast's `TetherFX`. All 18 `NS_Spline*` systems expose the same two user parameters, `User.Spline` (spline data interface) and `User.Speed`, so any of them can be swapped in.
+- ~~Tether: Dynamic Spline FX 2 `/Game/SplineEffect2/Niagara/NS_Spline8` on the beast's `TetherFX`~~. Removed 2026-11-27 when the tether became a floor decal. The pack is now unused. All 18 `NS_Spline*` systems expose the same two user parameters, `User.Spline` (spline data interface) and `User.Speed`, so any of them can be swapped in.
 - Eruption burst: Mixed Magic `/Game/Mixed_Magic_VFX_Pack/VFX/NS_Dark_Owner_Cast_Spell`. Other dark candidates: `NS_Dark_Mist`, `NS_Dark_Solo_Impact`, AbsorbtionFX `NS_Absorption_Black` / `_Purple`, Vefects `NS_Stylized_Fire_*_Dark`.
 
 ### Enemies + boss: Paragon Minions

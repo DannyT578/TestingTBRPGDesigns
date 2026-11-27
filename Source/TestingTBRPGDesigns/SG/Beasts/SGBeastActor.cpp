@@ -4,10 +4,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Components/SplineComponent.h"
-#include "Components/SplineMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "SG/Animation/SGClipAnimInstance.h"
@@ -15,7 +12,7 @@
 
 namespace
 {
-	// Material parameter names shared with M_SG_BeastShadowOverlay / M_SG_ShadowPool / M_SG_ShadowTether.
+	// Material parameter names shared with M_SG_BeastShadowOverlay / M_SG_ShadowPool / M_SG_ShadowLink.
 	const FName ShadowLineZParam(TEXT("ShadowLineZ"));
 	const FName ShadowFadeParam(TEXT("ShadowFade"));
 	const FName OpacityParam(TEXT("Opacity"));
@@ -24,7 +21,6 @@ namespace
 	constexpr float PoolProjectionDepth = 120.0f;
 	// Engine decal/cylinder base sizes, so scale = wanted size / base size.
 	constexpr float DecalBaseExtent = 100.0f;
-	constexpr float CylinderBaseDiameter = 100.0f;
 }
 
 ASGBeastActor::ASGBeastActor()
@@ -55,17 +51,13 @@ ASGBeastActor::ASGBeastActor()
 	HeroShadowPool->SetWorldRotation(FRotator(-90.0, 0.0, 0.0));
 	HeroShadowPool->DecalSize = FVector(DecalBaseExtent);
 
-	// Absolute at the world origin: spline points can then be written in world space and read back
-	// as "local" for the spline-mesh pieces without any transform math.
-	TetherSpline = CreateDefaultSubobject<USplineComponent>(TEXT("TetherSpline"));
-	TetherSpline->SetupAttachment(Root);
-	TetherSpline->SetUsingAbsoluteLocation(true);
-	TetherSpline->SetUsingAbsoluteRotation(true);
-	TetherSpline->SetUsingAbsoluteScale(true);
-
-	TetherFX = CreateDefaultSubobject<UNiagaraComponent>(TEXT("TetherFX"));
-	TetherFX->SetupAttachment(TetherSpline);
-	TetherFX->SetAutoActivate(false);
+	ShadowLink = CreateDefaultSubobject<UDecalComponent>(TEXT("ShadowLink"));
+	ShadowLink->SetupAttachment(Root);
+	ShadowLink->SetUsingAbsoluteLocation(true);
+	ShadowLink->SetUsingAbsoluteRotation(true);
+	ShadowLink->SetUsingAbsoluteScale(true);
+	ShadowLink->DecalSize = FVector(DecalBaseExtent);
+	ShadowLink->SortOrder = -1; // under the pools, so their writhing edges stay on top
 }
 
 void ASGBeastActor::BeginPlay()
@@ -75,7 +67,6 @@ void ASGBeastActor::BeginPlay()
 	MeshBaseRelative = Mesh->GetRelativeTransform();
 	// Clip player instead of single-node playback: Rampage's hit reactions are additive.
 	ClipAnim = USGClipAnimInstance::InstallOn(Mesh);
-	TetherSpline->SetWorldTransform(FTransform::Identity);
 
 	if (ShadowOverlayMaterial)
 	{
@@ -95,27 +86,10 @@ void ASGBeastActor::BeginPlay()
 	BeastShadowPool->SetWorldScale3D(FVector(PoolProjectionDepth, BeastPoolRadius, BeastPoolRadius) / DecalBaseExtent);
 	HeroShadowPool->SetWorldScale3D(FVector(PoolProjectionDepth, HeroPoolRadius, HeroPoolRadius) / DecalBaseExtent);
 
-	if (TetherMesh)
+	if (ShadowLinkMaterial)
 	{
-		TetherMID = TetherMaterial ? UMaterialInstanceDynamic::Create(TetherMaterial, this) : nullptr;
-		for (int32 Index = 0; Index < TetherSegments; ++Index)
-		{
-			// Several short pieces instead of one: a spline mesh bends along ONE cubic segment, so a
-			// stretched, arcing tether needs several to follow the curve smoothly.
-			USplineMeshComponent* Piece = NewObject<USplineMeshComponent>(this, *FString::Printf(TEXT("TetherPiece%d"), Index));
-			Piece->SetMobility(EComponentMobility::Movable);
-			Piece->SetStaticMesh(TetherMesh);
-			Piece->SetForwardAxis(ESplineMeshAxis::Z, /*bUpdateMesh*/ false);
-			Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Piece->SetCastShadow(false);
-			if (TetherMID)
-			{
-				Piece->SetMaterial(0, TetherMID);
-			}
-			Piece->SetupAttachment(TetherSpline);
-			Piece->RegisterComponent();
-			TetherPieces.Add(Piece);
-		}
+		LinkMID = UMaterialInstanceDynamic::Create(ShadowLinkMaterial, this);
+		ShadowLink->SetDecalMaterial(LinkMID);
 	}
 
 	HideImmediately();
@@ -173,7 +147,6 @@ float ASGBeastActor::Summon()
 	{
 		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, EruptionSystem, HomeLocation, HomeRotation);
 	}
-	TetherFX->Activate(/*bReset*/ true);
 	UpdatePresentation(0.0f);
 	return SummonSeconds;
 }
@@ -205,10 +178,6 @@ void ASGBeastActor::SetVisible(bool bVisible)
 {
 	SetActorHiddenInGame(!bVisible);
 	SetActorTickEnabled(bVisible);
-	if (!bVisible)
-	{
-		TetherFX->Deactivate();
-	}
 }
 
 void ASGBeastActor::Tick(float DeltaSeconds)
@@ -263,55 +232,44 @@ void ASGBeastActor::UpdatePresentation(float Emergence)
 		OverlayMID->SetScalarParameterValue(ShadowLineZParam, FloorZ + ShadowBlendHeight + (1.0f - Emergence) * SilhouetteHeight);
 	}
 
-	// Pools and tether appear before the body (the shadow spreads first, then the beast climbs out).
+	// Pools and link appear before the body (the shadow spreads first, then the beast climbs out).
 	const float ShadowOpacity = FMath::Clamp(Emergence * 2.5f, 0.0f, 1.0f);
 	if (PoolMID)
 	{
 		PoolMID->SetScalarParameterValue(OpacityParam, ShadowOpacity);
 	}
+	if (LinkMID)
+	{
+		LinkMID->SetScalarParameterValue(OpacityParam, ShadowOpacity);
+	}
 	const FVector BeastXY = GetActorLocation();
 	BeastShadowPool->SetWorldLocation(FVector(BeastXY.X, BeastXY.Y, FloorZ));
 	HeroShadowPool->SetWorldLocation(GetHeroFeet());
 
-	UpdateTether(ShadowOpacity);
+	UpdateShadowLink(FloorZ);
 }
 
-void ASGBeastActor::UpdateTether(float Opacity)
+void ASGBeastActor::UpdateShadowLink(float FloorZ)
 {
-	const FVector Start = GetHeroFeet() + FVector(0.0, 0.0, TetherHeroEndHeight);
-	const FVector End = GetActorLocation() + FVector(0.0, 0.0, TetherBeastEndHeight);
-	const float Distance = FVector::Dist(Start, End);
-	const float Arc = FMath::Min(Distance * TetherArcPerDistance, TetherMaxArc);
-	const FVector Middle = (Start + End) * 0.5 + FVector(0.0, 0.0, Arc);
-
-	// Three points, auto (curve) tangents: a smooth arch that rises as the ends move apart.
-	TetherSpline->SetSplinePoints(TArray<FVector>{ Start, Middle, End }, ESplineCoordinateSpace::World, /*bUpdateSpline*/ true);
-
-	const int32 Count = TetherPieces.Num();
-	const float Length = TetherSpline->GetSplineLength();
-	for (int32 Index = 0; Index < Count; ++Index)
+	// Both ends on the floor (the beast's end stays on the floor under it even mid-leap).
+	const FVector HeroEnd = GetHeroFeet();
+	const FVector BeastEnd(GetActorLocation().X, GetActorLocation().Y, FloorZ);
+	FVector Along = BeastEnd - HeroEnd;
+	Along.Z = 0.0;
+	const double Distance = Along.Size();
+	if (Distance < KINDA_SMALL_NUMBER)
 	{
-		USplineMeshComponent* Piece = TetherPieces[Index];
-		const float D0 = Length * Index / Count;
-		const float D1 = Length * (Index + 1) / Count;
-		const float PieceLength = D1 - D0;
-		const FVector P0 = TetherSpline->GetLocationAtDistanceAlongSpline(D0, ESplineCoordinateSpace::Local);
-		const FVector P1 = TetherSpline->GetLocationAtDistanceAlongSpline(D1, ESplineCoordinateSpace::Local);
-		// Tangent length = piece length keeps each piece's own curve close to the spline's.
-		const FVector T0 = TetherSpline->GetDirectionAtDistanceAlongSpline(D0, ESplineCoordinateSpace::Local) * PieceLength;
-		const FVector T1 = TetherSpline->GetDirectionAtDistanceAlongSpline(D1, ESplineCoordinateSpace::Local) * PieceLength;
-		Piece->SetStartAndEnd(P0, T0, P1, T1, /*bUpdateMesh*/ false);
+		ShadowLink->SetVisibility(false);
+		return;
+	}
+	ShadowLink->SetVisibility(true);
 
-		const float W0 = FMath::Lerp(TetherWidthAtHero, TetherWidthAtBeast, float(Index) / Count) / CylinderBaseDiameter;
-		const float W1 = FMath::Lerp(TetherWidthAtHero, TetherWidthAtBeast, float(Index + 1) / Count) / CylinderBaseDiameter;
-		Piece->SetStartScale(FVector2D(W0, W0), false);
-		Piece->SetEndScale(FVector2D(W1, W1), false);
-		Piece->UpdateMesh();
-	}
-	if (TetherMID)
-	{
-		TetherMID->SetScalarParameterValue(OpacityParam, Opacity);
-	}
+	// A decal projects along its X axis and spans Y/Z. Point X down and Y along the link, so the
+	// material's UV.x runs from one pool to the other.
+	const double Length = Distance + 2.0 * ShadowLinkOverlap;
+	ShadowLink->SetWorldLocationAndRotation((HeroEnd + BeastEnd) * 0.5,
+		FRotationMatrix::MakeFromXY(FVector::DownVector, Along / Distance).Rotator());
+	ShadowLink->SetWorldScale3D(FVector(PoolProjectionDepth, Length * 0.5, ShadowLinkWidth * 0.5) / DecalBaseExtent);
 }
 
 void ASGBeastActor::JoinAttack(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds)

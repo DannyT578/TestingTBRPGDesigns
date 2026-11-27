@@ -39,9 +39,13 @@ namespace
 		LOCTEXT("BeastSkill", "Beast Skill"),
 		LOCTEXT("SpiritSpecial", "Spirit Special"),
 		LOCTEXT("Item", "Item"),
+		LOCTEXT("Wait", "Wait"),
 	};
 	constexpr int32 NumActions = UE_ARRAY_COUNT(ActionLabels);
 	constexpr int32 AttackActionIndex = 0;
+	constexpr int32 WaitActionIndex = 4; // Pass the turn without acting.
+
+	bool IsActionAvailable(int32 Index) { return Index == AttackActionIndex || Index == WaitActionIndex; }
 
 	const FText GameOverLabels[] = { LOCTEXT("Retry", "Retry battle"), LOCTEXT("Quit", "Quit") };
 	constexpr int32 NumGameOverOptions = UE_ARRAY_COUNT(GameOverLabels);
@@ -612,6 +616,15 @@ void USGBattleSubsystem::HandleConfirm()
 			TargetIndex = 0;
 			ShowMessage(LOCTEXT("PickTarget", "Choose a target"));
 		}
+		else if (MenuIndex == WaitActionIndex && CurrentActor.IsValid())
+		{
+			// No ability runs, so end the turn on a timer. Acting blocks menu input meanwhile.
+			TurnState = ESGTurnState::Acting;
+			ShowMessage(FText::Format(LOCTEXT("Waits", "{0} waits"), CurrentActor->GetUnitDisplayName()));
+			UE_LOG(LogSG, Log, TEXT("%s waits (turn passed)"), *CurrentActor->GetName());
+			GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn,
+				GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+		}
 		else
 		{
 			ShowMessage(FText::Format(LOCTEXT("Locked", "{0} isn't available yet"), ActionLabels[MenuIndex]));
@@ -907,7 +920,7 @@ void USGBattleSubsystem::RefreshHUD()
 		Title = LOCTEXT("Actions", "Actions");
 		for (int32 Index = 0; Index < NumActions; ++Index)
 		{
-			Entries.Add(MakeEntry(ActionLabels[Index], Index == AttackActionIndex));
+			Entries.Add(MakeEntry(ActionLabels[Index], IsActionAvailable(Index)));
 		}
 		HUD->SetMenu(Title, Entries, MenuIndex);
 	}

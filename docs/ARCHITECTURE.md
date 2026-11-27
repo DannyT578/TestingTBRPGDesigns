@@ -27,7 +27,7 @@ flowchart TB
         Units["Combat units ✅<br/>hero + ASGEnemyUnit<br/>ASC + USGAttributeSet"]
         GAS["GAS ✅<br/>USGAttackAbility · USGDamageEffect<br/>USGDamageExecution · SGTags"]
         HUD["USGBattleHUD ✅<br/>turn order · HP/SR · menu"]
-        Beast["ASGBeastActor ✅<br/>rise/sink, shadow blend,<br/>tether, leap, flinch"]
+        Beast["ASGBeastActor ✅<br/>rise/sink, shadow blend,<br/>shadow link, leap, flinch"]
         Aim["⏳ M4 aim ring"]
         React["⏳ M5 reaction windows / parry"]
     end
@@ -65,7 +65,7 @@ Solid arrows exist today. Dotted arrows are planned.
 | `ASGBattleArena` | ✅ M2 | Per-stage positions and camera | Rules |
 | Combat units | ✅ M2 | One ASC + attributes each, granted abilities, attack/hit/death presentation | When they act |
 | GAS (`USGAttackAbility`, damage effect/execution) | ✅ M2 | What an attack does to stats and tags | Turn order |
-| [Beast](systems/Beast.md) (`ASGBeastActor`) | ✅ M3 | Summon/dismiss, shadow blend, pools, tether, joining attacks, flinching | Any stats, ASC or turn |
+| [Beast](systems/Beast.md) (`ASGBeastActor`) | ✅ M3 | Summon/dismiss, shadow blend, pools, shadow link, joining attacks, flinching | Any stats, ASC or turn |
 | `USGClipAnimInstance` | ✅ M3 | Clip playback + additive layering for battle units without an Anim Blueprint ([0006](decisions/0006-clip-anim-instance.md)) | Montages, notifies |
 | Aim ring | ⏳ M4 | Timing sample + Perfect/Good/Miss grade → `Data.DamageMultiplier` | Applying damage |
 | Reaction system | ⏳ M5 | Windows from AnimNotifyStates, parry matching | Enemy AI, damage |

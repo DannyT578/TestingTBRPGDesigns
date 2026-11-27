@@ -56,8 +56,8 @@ One or two lines per term. **Bold links** go to the learning note that explains 
 - **Overlay material:** a second material drawn over a whole mesh on top of its own materials (`SetOverlayMaterial`). The beast's shadow blend uses one, so the pack materials stay untouched.
 - **Translucent / Unlit:** a material blend mode that lets what's behind show through (with an Opacity input), and a shading model that ignores lighting (colour = Emissive).
 - **Custom node (HLSL):** a material node holding hand-written shader code. Our transition and shadow materials are each one Custom node plus parameters.
-- **Material Instance Dynamic (MID):** a runtime copy of a material whose parameters code can change every frame (shatter progress, shadow line height, tether opacity).
-- **Spline / Spline mesh:** a `USplineComponent` is a smooth curve through points. A `USplineMeshComponent` bends a static mesh along one segment of it. The tether is 10 bent cylinders.
+- **Material Instance Dynamic (MID):** a runtime copy of a material whose parameters code can change every frame (shatter progress, shadow line height, shadow pool opacity).
+- **Spline / Spline mesh:** a `USplineComponent` is a smooth curve through points. A `USplineMeshComponent` bends a static mesh along one segment of it. (The first beast tether used 10 bent cylinders; it was replaced by a decal on 2026-11-27.)
 - **Niagara data interface (Spline DI):** how a Niagara system reads outside data. The Dynamic Spline FX systems read a spline component (by default the one they're attached to) and move particles along it.
 - **Post-process material / Post Process Volume:** a material applied to the whole rendered image. The shatter transition is one, on an unbound (whole-world) volume.
 
@@ -73,4 +73,4 @@ One or two lines per term. **Bold links** go to the learning note that explains 
 - **Arena (`ASGBattleArena`):** the actor inside a stage that marks the hero, enemy and boss spots and holds the battle camera.
 - **Loose gameplay tag:** a tag added directly by code (not by an effect), e.g. `State.Dead`. **Native gameplay tag:** a tag declared in C++ (`UE_DEFINE_GAMEPLAY_TAG`), checked at compile time.
 - **Summon / dismiss:** the beast rising out of the hero's shadow at battle start, and sinking back at the end or when the hero falls. See [Beast](systems/Beast.md).
-- **Shadow tether:** the stretching dark link from the hero's feet to the beast.
+- **Shadow link:** the long shadow on the floor from the hero's feet to the beast's shadow pool. It stretches when the beast leaps. (Earlier called the shadow tether, when it was a cord through the air.)

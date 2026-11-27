@@ -1,5 +1,7 @@
 #include "SG/Characters/SGHeroCharacter.h"
 
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "EnhancedInputComponent.h"
@@ -83,12 +85,27 @@ void ASGHeroCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ASGHeroCharacter::BeginAttackPresentation(AActor* Target, float& OutImpactSeconds, float& OutTotalSeconds)
 {
-	Super::BeginAttackPresentation(Target, OutImpactSeconds, OutTotalSeconds); // the hero's own lunge
-	if (Beast)
+	if (!Beast)
 	{
-		// If the beast is out, ITS leap-and-strike sets the timing: the hit lands with its claws.
-		Beast->JoinAttack(Target, OutImpactSeconds, OutTotalSeconds);
+		Super::BeginAttackPresentation(Target, OutImpactSeconds, OutTotalSeconds); // no beast: the hero lunges
+		return;
 	}
+
+	// With a beast, the hero stays put and motions it to attack; the beast does the fighting.
+	OutImpactSeconds = AttackImpactSeconds;
+	OutTotalSeconds = FMath::Max(AttackTotalSeconds, AttackImpactSeconds);
+	if (CommandBeastAnim && GetMesh() && GetMesh()->GetAnimInstance())
+	{
+		// Plays in the Anim Blueprint's DefaultSlot (ABP_Unarmed has one), over the idle. Root motion is
+		// ignored so a clip that steps forward (MM_Attack_01 does) still keeps the hero on its spot.
+		UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+		AnimInstance->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+		AnimInstance->PlaySlotAnimationAsDynamicMontage(CommandBeastAnim, CommandBeastSlot,
+			0.15f, 0.25f, CommandBeastPlayRate);
+	}
+
+	// The beast's leap-and-strike sets the timing: the hit lands with its claws.
+	Beast->JoinAttack(Target, OutImpactSeconds, OutTotalSeconds);
 }
 
 void ASGHeroCharacter::PlayHitReaction()

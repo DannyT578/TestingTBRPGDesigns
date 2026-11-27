@@ -18,7 +18,7 @@ These docs are written so you can reverse-engineer the project and learn to buil
 
 **Playable now:** open `L_SG_Dungeon01` (the editor's startup map) and press Play. Walk the greybox dungeon and touch the Siege minion in each encounter room. The screen shatters into the battle **stage**: room 1 is a lone Siege minion, room 2 (same model) is a three-minion ambush.
 
-When the stage appears, the **Rougarou** (Rampage stand-in) rises out of your shadow, linked to you by a shadow tether. It leaps at your target when you attack, flinches when you're hit, and sinks back into the shadow when the fight ends.
+When the stage appears, the **Rougarou** (Rampage stand-in) rises out of your shadow, linked to you by a long shadow on the floor. When you attack, your hero motions it on and it leaps at your target. It flinches when you're hit and sinks back into the shadow when the fight ends. **Wait** passes your turn.
 
 The battle is turn-based:
 - Speed decides the order.
