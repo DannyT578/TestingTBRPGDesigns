@@ -20,6 +20,10 @@ class USGAimRing;
 class USGBattleHUD;
 class USGBattleTransition;
 class USGSkillDefinition;
+class USGAccessoryDefinition;
+class UNiagaraSystem;
+class UNiagaraComponent;
+class USceneComponent;
 struct FOnAttributeChangeData;
 struct FSGReactionNotice;
 
@@ -32,6 +36,8 @@ struct FSGTimedBuff
 	FActiveGameplayEffectHandle Effect;
 	int32 TurnsLeft = 0;
 	FText Label;
+	// The buff's look on its owner: it lasts exactly as long as the buff.
+	TWeakObjectPtr<UNiagaraComponent> Aura;
 };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGTurnEvent, ASGCombatUnit*, Unit);
 
@@ -53,6 +59,7 @@ enum class ESGTurnState : uint8
 	None,             // between turns / not fighting
 	AwaitingCommand,  // hero's turn: action menu open
 	SelectingSkill,   // hero picked Beast Skill / Spirit Special: choosing which (M6)
+	SelectingGear,    // hero picked Gear: choosing an accessory to change into (costs turns)
 	SelectingTarget,  // hero picked Attack (or a single-target skill): choosing an enemy
 	Aiming,           // hero picked a target: the aim ring is up (M4)
 	EnemyThinking,    // short pause before an enemy acts
@@ -111,8 +118,23 @@ public:
 	/** A reaction button (Parry) was pressed. Only counts while an enemy is acting. */
 	void HandleReaction(const FGameplayTag& ReactionType);
 
-	/** A skill applied a buff to Owner that lasts Turns of Owner's turns (removed by the battle, M6). */
-	void RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label);
+	/**
+	 * A skill applied a buff to Owner that lasts Turns of Owner's turns (removed by the battle, M6).
+	 * Turns is capped at SGBattleSettings.MaxBuffTurns. Aura (optional) is stopped when the buff ends.
+	 */
+	void RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label,
+		UNiagaraComponent* Aura = nullptr);
+
+	/**
+	 * Spawns a battle VFX that is guaranteed to end: after MaxSeconds (< 0 = SGBattleSettings.MaxEffectSeconds,
+	 * 0 = only when its owner stops it), and in any case when the battle ends. Pack systems that loop forever
+	 * would otherwise stay in the world after the fight. AttachTo: follow a component (Location is world space).
+	 */
+	static UNiagaraComponent* SpawnEffect(const UObject* WorldContext, UNiagaraSystem* System, const FVector& Location,
+		const FRotator& Rotation = FRotator::ZeroRotator, USceneComponent* AttachTo = nullptr, float MaxSeconds = -1.0f);
+
+	/** Fades an effect out (it stops spawning, then is destroyed). */
+	void StopEffect(UNiagaraComponent* Effect);
 
 	// Fires when the battle is visible and ready (after the reveal), not when it is requested.
 	UPROPERTY(BlueprintAssignable, Category = "Battle")
@@ -161,6 +183,19 @@ private:
 	TArray<ASGCombatUnit*> GetSkillTargets(ASGCombatUnit* Picked) const;
 	void TickTimedBuffs(ASGCombatUnit* TurnOwner);
 	void ClearTimedBuffs();
+	/** Removes every battle VFX still alive (battle end, retry, abort). */
+	void ClearBattleEffects();
+
+	// ---- Gear (post-slice): change an accessory mid-battle, at the cost of turns ----
+	void OpenGearMenu();
+	void ConfirmGear();
+	/** One hero turn spent changing; the accessory goes on when the last one is spent. */
+	void ProgressGearSwap();
+	FText DescribeGear(const USGAccessoryDefinition* Accessory) const;
+
+	// Pauses between turns, scaled by the player's Battle speed setting.
+	float ThinkSeconds() const;
+	float GapSeconds() const;
 	/** Debug auto battle: picks Attack or a skill like a simple player would. */
 	void PlayAutoTurn();
 	/** Victory: XP for the defeated formation; returns extra seconds to hold the screen for a level-up. */
@@ -233,6 +268,15 @@ private:
 	UPROPERTY() TObjectPtr<const USGSkillDefinition> PendingSkill;
 	TArray<FSGTimedBuff> TimedBuffs;
 	FText LastMessage;
+
+	// Gear: the open list, and a change in progress (it carries over the hero's next turns).
+	TArray<const USGAccessoryDefinition*> GearMenu;
+	int32 GearMenuIndex = 0;
+	UPROPERTY() TObjectPtr<const USGAccessoryDefinition> SwapAccessory;
+	int32 SwapTurnsLeft = 0;
+
+	// Every VFX spawned through SpawnEffect, so the battle can remove them all when it ends.
+	UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> BattleEffects;
 
 	// Aim ring state for the current hero attack.
 	UPROPERTY() TObjectPtr<USGAimRing> AimRing;

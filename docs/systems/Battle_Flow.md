@@ -90,7 +90,7 @@ sequenceDiagram
 
 ## Controls (battle)
 Navigate: W/S, arrows, left stick. Confirm: Space, Enter, gamepad A. Cancel: Backspace, Esc, gamepad B.
-Attack → Left/Right picks the target (gold chevron over it) → Confirm → **hold Confirm, release when the rings meet** ([Aim Ring](Aim_Ring.md)). Cancel before pressing goes back to target choice. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*.
+Attack → Left/Right picks the target (gold chevron over it) → Confirm → **hold Confirm, release when the rings meet** ([Aim Ring](Aim_Ring.md)). Cancel before pressing goes back to target choice. **Wait** (last entry) passes the turn: no ability runs; the message "Hero waits" shows and the turn ends after `EnemyThinkSeconds`. Useful for testing defeat and Retry. Beast Skill, Spirit Special and Item show as *(locked)*. *(Since M6, Beast Skill and Spirit Special work. Since 2026-11-30 the menu is Attack, Beast Skill, Spirit Special, **Gear**, Item, Wait. Gear changes an accessory at the cost of turns: see [Menus, Gear & Settings](Menus_Gear_and_Settings.md).)*
 Enemy turns: **Parry = F / gamepad RB**, pressed while the enemy's blow is coming ([Parry & Reactions](Parry_and_Reactions.md)). A press too early locks Parry out for 0.35 s.
 In the editor, **Esc stops Play-In-Editor**, so cancel with Backspace or B there.
 

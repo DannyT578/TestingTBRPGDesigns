@@ -5,6 +5,7 @@
 #include "SG/Combat/SGReactionComponent.h"
 #include "SG/Core/SGGameplayTags.h"
 #include "SG/Core/SGLog.h"
+#include "SG/Core/SGUserSettings.h"
 
 #define LOCTEXT_NAMESPACE "SGReaction"
 
@@ -26,7 +27,8 @@ bool USGParryHandler::IsInputAccepted(const USGReactionComponent& Owner) const
 
 void USGParryHandler::OnMistimed(USGReactionComponent& Owner)
 {
-	if (MissLockoutSeconds <= 0.0f)
+	// Parry assist (player setting): a mistimed press costs nothing.
+	if (MissLockoutSeconds <= 0.0f || USGUserSettings::GetData(Owner.GetOwner()).bParryAssist)
 	{
 		return;
 	}

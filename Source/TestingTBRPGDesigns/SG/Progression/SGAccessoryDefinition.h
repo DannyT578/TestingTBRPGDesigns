@@ -56,7 +56,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Visual")
 	FTransform AttachOffset;
 
+	// Turns the Gear action takes in battle to put this on. 0 = the slot's default from the battle
+	// settings (the beast's gear is quicker to swap than the hero's).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle", meta = (ClampMin = "0"))
+	int32 BattleSwapTurns = 0;
+
 	bool IsBeastSlot() const { return Slot >= ESGAccessorySlot::BeastHorn; }
+
+	/** BattleSwapTurns, or the slot's default when 0. */
+	int32 GetBattleSwapTurns() const;
+
+	/** "Piercing", "Collar"... */
+	static FText GetSlotLabel(ESGAccessorySlot InSlot);
 
 	/** "+3 ATK  +20 HP" */
 	FText DescribeBonus() const;

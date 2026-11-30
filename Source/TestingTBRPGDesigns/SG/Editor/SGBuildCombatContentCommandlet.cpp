@@ -372,6 +372,45 @@ namespace
 		return Blueprint->GeneratedClass;
 	}
 
+	/** IA_Menu (Tab / gamepad Start) for the Tab menu, mapped in the exploration AND battle contexts. */
+	UInputAction* BuildMenuInput()
+	{
+		const FString PackagePath = TEXT("/Game/_SG/Input/Actions/IA_Menu");
+		UInputAction* Action = LoadAsset<UInputAction>(PackagePath);
+		if (!Action)
+		{
+			UPackage* Package = CreatePackage(*PackagePath);
+			Action = NewObject<UInputAction>(Package, TEXT("IA_Menu"), RF_Public | RF_Standalone | RF_Transactional);
+			Action->ValueType = EInputActionValueType::Boolean;
+			FAssetRegistryModule::AssetCreated(Action);
+			SaveAsset(Action);
+		}
+		for (const TCHAR* ContextPath : { TEXT("/Game/_SG/Input/IMC_SG_Explore"), TEXT("/Game/_SG/Input/IMC_SG_Battle") })
+		{
+			UInputMappingContext* Context = LoadAsset<UInputMappingContext>(ContextPath);
+			if (!Context)
+			{
+				UE_LOG(LogSG, Error, TEXT("%s not found: menu keys not mapped there"), ContextPath);
+				continue;
+			}
+			bool bChanged = false;
+			for (const FKey& Key : { EKeys::Tab, EKeys::Gamepad_Special_Right })
+			{
+				if (!Context->GetMappings().ContainsByPredicate([&](const FEnhancedActionKeyMapping& M) { return M.Action == Action && M.Key == Key; }))
+				{
+					Context->MapKey(Action, Key);
+					bChanged = true;
+				}
+			}
+			if (bChanged)
+			{
+				SaveAsset(Context);
+			}
+		}
+		UE_LOG(LogSG, Display, TEXT("IA_Menu ready (Tab / gamepad Start)"));
+		return Action;
+	}
+
 	UInputAction* BuildParryInput()
 	{
 		const FString PackagePath = TEXT("/Game/_SG/Input/Actions/IA_Parry");
@@ -431,6 +470,11 @@ int32 USGBuildCombatContentCommandlet::Main(const FString& Params)
 	Only.ParseIntoArray(OnlyList, TEXT(","));
 
 	BuildParryInput();
+	BuildMenuInput();
+	if (FParse::Param(*Params, TEXT("inputonly")))
+	{
+		return 0; // just the input assets (no montage / orb pass)
+	}
 	UClass* Orb = BuildOrbBlueprint();
 	for (const FComboSpec& Combo : GetCombos())
 	{

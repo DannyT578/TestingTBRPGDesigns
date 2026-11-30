@@ -8,7 +8,7 @@
 #include "SG/Animation/SGClipAnimInstance.h"
 #include "SG/Data/SGEnemyDefinition.h"
 #include "AbilitySystemComponent.h"
-#include "NiagaraFunctionLibrary.h"
+#include "SG/Battle/SGBattleSubsystem.h"
 #include "SG/Abilities/SGAttributeSet.h"
 #include "SG/Abilities/SGStatEffects.h"
 #include "SG/Core/SGGameplayTags.h"
@@ -161,7 +161,7 @@ FText ASGEnemyUnit::TryEnterNextPhase()
 	}
 	if (Phase.TransitionEffect)
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Phase.TransitionEffect,
+		USGBattleSubsystem::SpawnEffect(this, Phase.TransitionEffect,
 			GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
 	}
 	UE_LOG(LogSG, Log, TEXT("%s enters phase %d (%.0f%% HP)"), *GetName(), PhaseIndex + 2, Phase.HealthBelow * 100.0f);

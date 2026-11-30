@@ -19,6 +19,7 @@
 #include "SG/Core/SGBattleSettings.h"
 #include "SG/Core/SGGameplayTags.h"
 #include "SG/Core/SGLog.h"
+#include "SG/Core/SGUserSettings.h"
 
 USGAttackAbility::USGAttackAbility()
 {
@@ -240,7 +241,8 @@ void USGAttackAbility::HandleFireProjectile(FGameplayEventData Payload)
 	Projectile->OnWindowOpen.BindUObject(this, &USGAttackAbility::HandleProjectileWindowOpen);
 	Projectile->OnArrived.BindUObject(this, &USGAttackAbility::HandleProjectileArrived);
 	ProjectilesInFlight.Add(Projectile);
-	Projectile->Launch(Target, Shot->MakeHitSpec(), Shot->Speed, Shot->WindowSeconds);
+	// Parry assist (player setting) opens the orb's window earlier.
+	Projectile->Launch(Target, Shot->MakeHitSpec(), Shot->Speed, Shot->WindowSeconds * USGUserSettings::ParryWindowScale(Target));
 }
 
 void USGAttackAbility::HandleProjectileWindowOpen(ASGProjectile* Projectile)

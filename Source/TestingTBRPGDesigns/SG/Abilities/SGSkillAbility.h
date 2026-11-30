@@ -49,7 +49,8 @@ private:
 	void ApplyDamage();
 	void ApplyHeal();
 	void ApplyBuff();
-	void SpawnImpactEffect(const AActor* At) const;
+	/** bAura: attached to At with no time limit (the battle stops it when the buff ends). */
+	class UNiagaraComponent* SpawnImpactEffect(const AActor* At, bool bAura = false) const;
 
 	UPROPERTY() TObjectPtr<const USGSkillDefinition> Skill;
 	UPROPERTY() TArray<TObjectPtr<AActor>> Targets;

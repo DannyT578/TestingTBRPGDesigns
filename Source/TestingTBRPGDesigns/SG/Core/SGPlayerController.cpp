@@ -11,6 +11,11 @@
 #include "SG/Core/SGLog.h"
 #include "SG/UI/SGToastWidget.h"
 #include "SG/UI/SGScreenWidget.h"
+#include "SG/UI/SGHubWidget.h"
+#include "SG/Characters/SGHeroCharacter.h"
+#include "SG/Core/SGUserSettings.h"
+#include "InputActionValue.h"
+#include "TimerManager.h"
 #include "SG/Core/SGBattleSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -27,6 +32,11 @@ namespace
 	}
 }
 
+ASGPlayerController::ASGPlayerController()
+{
+	MenuAction = TSoftObjectPtr<UInputAction>(FSoftObjectPath(TEXT("/Game/_SG/Input/Actions/IA_Menu.IA_Menu")));
+}
+
 void ASGPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -34,6 +44,60 @@ void ASGPlayerController::BeginPlay()
 	if (IsLocalController() && !GetDefault<USGBattleSettings>()->bSkipTitleScreen)
 	{
 		ShowTitleScreen();
+	}
+	const USGBattleSettings* Settings = GetDefault<USGBattleSettings>();
+	if (IsLocalController() && !Settings->DebugInputScript.IsEmpty())
+	{
+		Settings->DebugInputScript.ParseIntoArray(DebugInputSteps, TEXT(","));
+		UE_LOG(LogSG, Log, TEXT("Debug input replay: %d step(s)"), DebugInputSteps.Num());
+		GetWorldTimerManager().SetTimer(DebugInputTimer, this, &ASGPlayerController::StepDebugInput, Settings->DebugInputStepSeconds, true,
+			/*FirstDelay*/ 1.5f);
+	}
+}
+
+void ASGPlayerController::StepDebugInput()
+{
+	if (DebugInputSteps.Num() == 0)
+	{
+		GetWorldTimerManager().ClearTimer(DebugInputTimer);
+		UE_LOG(LogSG, Log, TEXT("Debug input replay: done"));
+		return;
+	}
+	const FString Step = DebugInputSteps[0].TrimStartAndEnd().ToLower();
+	if (Step == TEXT("waitturn"))
+	{
+		const USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>();
+		if (!Battle || Battle->GetTurnState() != ESGTurnState::AwaitingCommand)
+		{
+			return; // try again next step
+		}
+	}
+	if (Step.StartsWith(TEXT("hold:")))
+	{
+		// Count the hold down in steps.
+		const float Seconds = FCString::Atof(*Step.RightChop(5)) - GetDefault<USGBattleSettings>()->DebugInputStepSeconds;
+		if (Seconds > 0.0f)
+		{
+			DebugInputSteps[0] = FString::Printf(TEXT("hold:%f"), Seconds);
+			return;
+		}
+	}
+	DebugInputSteps.RemoveAt(0);
+	UE_LOG(LogSG, Log, TEXT("Debug input: %s"), *Step);
+	auto Nav = [this](double X, double Y) { HandleNavigate(FInputActionValue(FVector2D(X, Y))); };
+	if (Step == TEXT("menu"))         { ToggleHub(); }
+	else if (Step == TEXT("confirm")) { HandleConfirm(); HandleConfirmReleased(); }
+	else if (Step == TEXT("back"))    { HandleCancel(); }
+	else if (Step == TEXT("up"))      { Nav(0.0, 1.0); }
+	else if (Step == TEXT("down"))    { Nav(0.0, -1.0); }
+	else if (Step == TEXT("left"))    { Nav(-1.0, 0.0); }
+	else if (Step == TEXT("right"))   { Nav(1.0, 0.0); }
+	else if (Step == TEXT("auto"))
+	{
+		if (USGUserSettings* User = USGUserSettings::Get(this))
+		{
+			User->Edit().bAutoBattle = true; // this session only: not saved
+		}
 	}
 }
 
@@ -56,6 +120,15 @@ void ASGPlayerController::SetupInputComponent()
 	if (CancelAction)   { Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleCancel); }
 	if (NavigateAction) { Input->BindAction(NavigateAction, ETriggerEvent::Started, this, &ASGPlayerController::HandleNavigate); }
 
+	if (UInputAction* Menu = MenuAction.LoadSynchronous())
+	{
+		Input->BindAction(Menu, ETriggerEvent::Started, this, &ASGPlayerController::ToggleHub);
+	}
+	else
+	{
+		UE_LOG(LogSG, Warning, TEXT("%s: MenuAction (IA_Menu) not found: the Tab menu can't open."), *GetName());
+	}
+
 	// Started: the press itself is the timing. Reacting on release would add the hold time as lag.
 	for (const FSGReactionInput& Reaction : ReactionInputs)
 	{
@@ -72,7 +145,14 @@ void ASGPlayerController::HandleConfirm()
 {
 	if (PlayMode == ESGPlayMode::Menu)
 	{
-		ConfirmScreen();
+		if (bHubOpen && Hub)
+		{
+			Hub->Confirm();
+		}
+		else
+		{
+			ConfirmScreen();
+		}
 		return;
 	}
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
@@ -99,6 +179,15 @@ void ASGPlayerController::HandleReaction(FGameplayTag ReactionType)
 
 void ASGPlayerController::HandleCancel()
 {
+	if (PlayMode == ESGPlayMode::Menu)
+	{
+		// Back out of the Tab menu one level at a time; from the top it closes. Screens ignore Cancel.
+		if (bHubOpen && Hub && !Hub->Back())
+		{
+			CloseHub();
+		}
+		return;
+	}
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
 		Battle->HandleCancel();
@@ -107,6 +196,11 @@ void ASGPlayerController::HandleCancel()
 
 void ASGPlayerController::HandleNavigate(const FInputActionValue& Value)
 {
+	if (PlayMode == ESGPlayMode::Menu && bHubOpen && Hub)
+	{
+		Hub->Navigate(Value.Get<FVector2D>());
+		return;
+	}
 	if (PlayMode == ESGPlayMode::Menu)
 	{
 		const float Y = Value.Get<FVector2D>().Y;
@@ -272,6 +366,46 @@ void ASGPlayerController::RemoveContexts(const TArray<FSGInputContextEntry>& Con
 			InputSubsystem->RemoveMappingContext(Entry.Context);
 		}
 	}
+}
+
+void ASGPlayerController::ToggleHub()
+{
+	if (bHubOpen)
+	{
+		CloseHub();
+		return;
+	}
+	// Only while walking around: not over the title/end screens, not in battle (battle has Gear).
+	const USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>();
+	ASGHeroCharacter* Hero = Cast<ASGHeroCharacter>(GetPawn());
+	if (PlayMode != ESGPlayMode::Exploration || ActiveScreen != EScreen::None || (Battle && Battle->IsInBattle()) || !Hero)
+	{
+		return;
+	}
+	if (!Hub)
+	{
+		Hub = CreateWidget<USGHubWidget>(this, USGHubWidget::StaticClass());
+		if (!Hub)
+		{
+			return;
+		}
+	}
+	Hub->AddToViewport(/*ZOrder*/ 90);
+	Hub->Open(Hero);
+	bHubOpen = true;
+	SetPlayMode(ESGPlayMode::Menu);
+	UE_LOG(LogSG, Log, TEXT("Tab menu opened"));
+}
+
+void ASGPlayerController::CloseHub()
+{
+	if (Hub)
+	{
+		Hub->RemoveFromParent();
+	}
+	bHubOpen = false;
+	SetPlayMode(ESGPlayMode::Exploration);
+	UE_LOG(LogSG, Log, TEXT("Tab menu closed"));
 }
 
 void ASGPlayerController::ShowToast(const FText& Message, float Seconds)

@@ -4,7 +4,7 @@
 #include "AbilitySystemComponent.h"
 #include "Abilities/Tasks/AbilityTask_WaitDelay.h"
 #include "Components/CapsuleComponent.h"
-#include "NiagaraFunctionLibrary.h"
+#include "NiagaraComponent.h"
 #include "SG/Abilities/SGAttributeSet.h"
 #include "SG/Abilities/SGDamageEffect.h"
 #include "SG/Abilities/SGSpiritGainEffect.h"
@@ -204,26 +204,30 @@ void USGSkillAbility::ApplyBuff()
 	Spec.Data->SetSetByCallerMagnitude(SGTags::Data_BuffMagnitude, Skill->BuffAmount);
 	const FActiveGameplayEffectHandle Active = ApplyGameplayEffectSpecToOwner(GetCurrentAbilitySpecHandle(), GetCurrentActorInfo(),
 		GetCurrentActivationInfo(), Spec);
+	// The buff's look stays on the hero exactly as long as the buff (the battle stops it, max 2 turns).
+	UNiagaraComponent* Aura = SpawnImpactEffect(GetAvatarActorFromActorInfo(), /*bAura*/ true);
 	// GE durations are seconds; the battle flow counts the owner's TURNS and removes it (see USGStatBuffEffect).
 	if (USGBattleSubsystem* Battle = GetWorld()->GetSubsystem<USGBattleSubsystem>())
 	{
-		Battle->RegisterTimedBuff(Cast<ASGCombatUnit>(GetAvatarActorFromActorInfo()), Active, Skill->BuffTurns, Skill->DisplayName);
+		Battle->RegisterTimedBuff(Cast<ASGCombatUnit>(GetAvatarActorFromActorInfo()), Active, Skill->BuffTurns, Skill->DisplayName, Aura);
 	}
-	SpawnImpactEffect(GetAvatarActorFromActorInfo());
 }
 
-void USGSkillAbility::SpawnImpactEffect(const AActor* At) const
+UNiagaraComponent* USGSkillAbility::SpawnImpactEffect(const AActor* At, bool bAura) const
 {
 	if (!Skill->ImpactEffect || !At)
 	{
-		return;
+		return nullptr;
 	}
 	FVector Location = At->GetActorLocation();
 	if (const ACharacter* Character = Cast<ACharacter>(At))
 	{
 		Location.Z -= Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(); // at the feet
 	}
-	UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), Skill->ImpactEffect, Location);
+	// Through the battle so it always ends: a burst is cut after MaxEffectSeconds; an aura follows the
+	// hero until its buff wears off. Either way the battle removes it when the fight ends.
+	return USGBattleSubsystem::SpawnEffect(this, Skill->ImpactEffect, Location, FRotator::ZeroRotator,
+		bAura ? At->GetRootComponent() : nullptr, bAura ? 0.0f : -1.0f);
 }
 
 void USGSkillAbility::HandleRecovered()

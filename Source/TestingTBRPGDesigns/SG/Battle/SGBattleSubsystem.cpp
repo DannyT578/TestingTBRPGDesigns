@@ -33,6 +33,10 @@
 #include "SG/Data/SGBattleFormation.h"
 #include "SG/Encounters/SGEncounter.h"
 #include "SG/UI/SGBattleHUD.h"
+#include "SG/Core/SGUserSettings.h"
+#include "SG/Progression/SGAccessoryDefinition.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
 
 #define LOCTEXT_NAMESPACE "SGBattle"
 
@@ -45,6 +49,7 @@ namespace
 		LOCTEXT("Attack", "Attack"),
 		LOCTEXT("BeastSkill", "Beast Skill"),
 		LOCTEXT("SpiritSpecial", "Spirit Special"),
+		LOCTEXT("Gear", "Gear"),
 		LOCTEXT("Item", "Item"),
 		LOCTEXT("Wait", "Wait"),
 	};
@@ -52,7 +57,8 @@ namespace
 	constexpr int32 AttackActionIndex = 0;
 	constexpr int32 BeastSkillActionIndex = 1;
 	constexpr int32 SpiritSpecialActionIndex = 2;
-	constexpr int32 WaitActionIndex = 4; // Pass the turn without acting.
+	constexpr int32 GearActionIndex = 3; // Change an accessory (costs 1-2 turns).
+	constexpr int32 WaitActionIndex = 5; // Pass the turn without acting.
 
 
 	const FText GameOverLabels[] = { LOCTEXT("Retry", "Retry battle"), LOCTEXT("Quit", "Quit") };
@@ -304,6 +310,7 @@ void USGBattleSubsystem::ReturnToExploration()
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast();
+	ClearBattleEffects(); // nothing spawned in the fight follows the hero back
 	Combatants.Reset();
 	TurnQueue.Reset();
 	TurnState = ESGTurnState::None;
@@ -384,6 +391,7 @@ void USGBattleSubsystem::RestageForRetry()
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast(); // it sank when the hero fell; BeginFight summons it again
+	ClearBattleEffects();
 	Combatants.Reset();
 	TurnQueue.Reset();
 	if (ASGHeroCharacter* Hero = GetHero())
@@ -406,6 +414,7 @@ void USGBattleSubsystem::Abort(const TCHAR* Reason)
 	UnbindCombatants();
 	DestroyEnemies();
 	HideBeast();
+	ClearBattleEffects();
 	Combatants.Reset();
 	if (StageStreaming)
 	{
@@ -514,13 +523,19 @@ void USGBattleSubsystem::NextTurn()
 		}
 	}
 
-	if (Next == GetHero() && GetDefault<USGBattleSettings>()->bDebugAutoBattle)
+	if (Next == GetHero() && SwapAccessory)
+	{
+		// Still changing gear: this turn goes to the swap.
+		TurnState = ESGTurnState::Acting;
+		ProgressGearSwap();
+	}
+	else if (Next == GetHero() && (GetDefault<USGBattleSettings>()->bDebugAutoBattle || USGUserSettings::GetData(this).bAutoBattle))
 	{
 		// Debug: play the hero's turn like an enemy turn (pause, then attack the first living enemy).
 		TurnState = ESGTurnState::EnemyThinking;
 		ShowMessage(FText::Format(LOCTEXT("AutoTurn", "{0}Your turn (auto battle)"), TurnPrefix));
 		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::PlayAutoTurn,
-			GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+			ThinkSeconds(), false);
 	}
 	else if (Next == GetHero())
 	{
@@ -533,7 +548,7 @@ void USGBattleSubsystem::NextTurn()
 		TurnState = ESGTurnState::EnemyThinking;
 		ShowMessage(FText::Format(LOCTEXT("EnemyTurn", "{0}'s turn"), Next->GetUnitDisplayName()));
 		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EnemyAct,
-			GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+			ThinkSeconds(), false);
 	}
 }
 
@@ -632,6 +647,8 @@ void USGBattleSubsystem::TickAim(float DeltaTime)
 	{
 		return;
 	}
+	// Aim ring speed (player setting): the ring's whole clock runs slower, windows included.
+	DeltaTime *= USGUserSettings::AimSpeedScale(this);
 
 	if (bAutoAim)
 	{
@@ -734,7 +751,7 @@ void USGBattleSubsystem::HandleAbilityEnded(UGameplayAbility* Ability)
 		return;
 	}
 	GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn,
-		GetDefault<USGBattleSettings>()->TurnGapSeconds, false);
+		GapSeconds(), false);
 }
 
 void USGBattleSubsystem::EndTurn()
@@ -884,6 +901,10 @@ void USGBattleSubsystem::HandleConfirm()
 		{
 			OpenSkillMenu(MenuIndex == SpiritSpecialActionIndex);
 		}
+		else if (MenuIndex == GearActionIndex && IsActionAvailable(MenuIndex))
+		{
+			OpenGearMenu();
+		}
 		else if (MenuIndex == WaitActionIndex && CurrentActor.IsValid())
 		{
 			// No ability runs, so end the turn on a timer. Acting blocks menu input meanwhile.
@@ -891,7 +912,7 @@ void USGBattleSubsystem::HandleConfirm()
 			ShowMessage(FText::Format(LOCTEXT("Waits", "{0} waits"), CurrentActor->GetUnitDisplayName()));
 			UE_LOG(LogSG, Log, TEXT("%s waits (turn passed)"), *CurrentActor->GetName());
 			GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn,
-				GetDefault<USGBattleSettings>()->EnemyThinkSeconds, false);
+				ThinkSeconds(), false);
 		}
 		else
 		{
@@ -901,6 +922,10 @@ void USGBattleSubsystem::HandleConfirm()
 
 	case ESGTurnState::SelectingSkill:
 		ConfirmSkill();
+		break;
+
+	case ESGTurnState::SelectingGear:
+		ConfirmGear();
 		break;
 
 	case ESGTurnState::SelectingTarget:
@@ -971,7 +996,8 @@ void USGBattleSubsystem::HandleCancel()
 		OpenSkillMenu(bSkillMenuIsSpecials);
 		return;
 	}
-	if (TurnState == ESGTurnState::SelectingTarget || TurnState == ESGTurnState::SelectingSkill)
+	if (TurnState == ESGTurnState::SelectingTarget || TurnState == ESGTurnState::SelectingSkill
+		|| TurnState == ESGTurnState::SelectingGear)
 	{
 		PendingSkill = nullptr;
 		TurnState = ESGTurnState::AwaitingCommand;
@@ -999,6 +1025,13 @@ void USGBattleSubsystem::HandleNavigate(const FVector2D& Direction)
 			ShowMessage(SkillMenu[SkillMenuIndex]->Description); // the highlighted skill explains itself
 		}
 		break;
+	case ESGTurnState::SelectingGear:
+		GearMenuIndex = Wrap(GearMenuIndex + VerticalStep, GearMenu.Num());
+		if (GearMenu.IsValidIndex(GearMenuIndex))
+		{
+			ShowMessage(DescribeGear(GearMenu[GearMenuIndex]));
+		}
+		break;
 	case ESGTurnState::GameOver:
 		MenuIndex = Wrap(MenuIndex + VerticalStep, NumGameOverOptions);
 		break;
@@ -1021,9 +1054,11 @@ bool USGBattleSubsystem::IsActionAvailable(int32 Index) const
 	case WaitActionIndex:
 		return true;
 	case BeastSkillActionIndex:
-		return Hero && Hero->GetLearnedSkills(false).Num() > 0;
+		return Hero && Hero->GetLearnedSkills(false, true).Num() > 0;
 	case SpiritSpecialActionIndex:
-		return Hero && Hero->GetLearnedSkills(true).Num() > 0;
+		return Hero && Hero->GetLearnedSkills(true, true).Num() > 0;
+	case GearActionIndex:
+		return Hero && Hero->GetOwnedAccessories().ContainsByPredicate([Hero](const USGAccessoryDefinition* A) { return !Hero->IsEquipped(A); });
 	default:
 		return false; // Item: stubbed for the slice (Bible)
 	}
@@ -1036,7 +1071,7 @@ void USGBattleSubsystem::OpenSkillMenu(bool bSpiritSpecials)
 	{
 		return;
 	}
-	SkillMenu = Hero->GetLearnedSkills(bSpiritSpecials);
+	SkillMenu = Hero->GetLearnedSkills(bSpiritSpecials, /*bActiveOnly*/ true);
 	bSkillMenuIsSpecials = bSpiritSpecials;
 	SkillMenuIndex = FMath::Clamp(SkillMenuIndex, 0, FMath::Max(SkillMenu.Num() - 1, 0));
 	PendingSkill = nullptr;
@@ -1134,19 +1169,23 @@ void USGBattleSubsystem::ExecuteSkill(const TArray<ASGCombatUnit*>& Targets, flo
 	{
 		UE_LOG(LogSG, Warning, TEXT("Skill %s did not start (cost or block)."), *Skill->GetName());
 		ShowMessage(FText::Format(LOCTEXT("SkillFailed", "{0} can't be used now"), Skill->DisplayName));
-		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn, GetDefault<USGBattleSettings>()->TurnGapSeconds, false);
+		GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn, GapSeconds(), false);
 	}
 }
 
-void USGBattleSubsystem::RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label)
+void USGBattleSubsystem::RegisterTimedBuff(ASGCombatUnit* Owner, FActiveGameplayEffectHandle Effect, int32 Turns, const FText& Label,
+	UNiagaraComponent* Aura)
 {
 	if (!Owner || !Effect.IsValid())
 	{
+		StopEffect(Aura);
 		return;
 	}
+	Turns = FMath::Clamp(Turns, 1, FMath::Max(GetDefault<USGBattleSettings>()->MaxBuffTurns, 1));
 	FSGTimedBuff& Buff = TimedBuffs.AddDefaulted_GetRef();
 	Buff.Owner = Owner;
 	Buff.Effect = Effect;
+	Buff.Aura = Aura;
 	// +1: the turn the buff is cast on ends right after it, and that one shouldn't count.
 	Buff.TurnsLeft = Turns + 1;
 	Buff.Label = Label;
@@ -1169,6 +1208,7 @@ void USGBattleSubsystem::TickTimedBuffs(ASGCombatUnit* TurnOwner)
 				ASC->RemoveActiveGameplayEffect(Buff.Effect);
 			}
 			UE_LOG(LogSG, Log, TEXT("Buff %s on %s wore off"), *Buff.Label.ToString(), *GetNameSafe(TurnOwner));
+			StopEffect(Buff.Aura.Get());
 			TimedBuffs.RemoveAt(Index);
 		}
 	}
@@ -1182,8 +1222,175 @@ void USGBattleSubsystem::ClearTimedBuffs()
 		{
 			Owner->GetAbilitySystemComponent()->RemoveActiveGameplayEffect(Buff.Effect);
 		}
+		StopEffect(Buff.Aura.Get());
 	}
 	TimedBuffs.Reset();
+}
+
+// =============================================================================================
+// Battle VFX: every effect ends (post-slice fix: looping pack systems outlived the battle)
+// =============================================================================================
+
+UNiagaraComponent* USGBattleSubsystem::SpawnEffect(const UObject* WorldContext, UNiagaraSystem* System, const FVector& Location,
+	const FRotator& Rotation, USceneComponent* AttachTo, float MaxSeconds)
+{
+	UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
+	if (!System || !World)
+	{
+		return nullptr;
+	}
+	UNiagaraComponent* Effect = AttachTo
+		? UNiagaraFunctionLibrary::SpawnSystemAttached(System, AttachTo, NAME_None, Location, Rotation,
+			EAttachLocation::KeepWorldPosition, /*bAutoDestroy*/ true)
+		: UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, System, Location, Rotation, FVector(1.0), /*bAutoDestroy*/ true);
+	USGBattleSubsystem* Battle = World->GetSubsystem<USGBattleSubsystem>();
+	if (!Effect || !Battle)
+	{
+		return Effect;
+	}
+	Battle->BattleEffects.RemoveAll([](const TObjectPtr<UNiagaraComponent>& Existing) { return !IsValid(Existing); });
+	Battle->BattleEffects.Add(Effect);
+	const float Limit = MaxSeconds < 0.0f ? GetDefault<USGBattleSettings>()->MaxEffectSeconds : MaxSeconds;
+	if (Limit > 0.0f)
+	{
+		const TWeakObjectPtr<UNiagaraComponent> WeakEffect = Effect;
+		FTimerHandle Handle;
+		World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Battle, [Battle, WeakEffect]()
+		{
+			Battle->StopEffect(WeakEffect.Get());
+		}), Limit, false);
+	}
+	return Effect;
+}
+
+void USGBattleSubsystem::StopEffect(UNiagaraComponent* Effect)
+{
+	if (!IsValid(Effect))
+	{
+		return;
+	}
+	// Deactivate: no new particles, the live ones finish. Destroy shortly after in case the system
+	// keeps something alive (an infinite-lifetime emitter would otherwise never finish).
+	Effect->Deactivate();
+	const TWeakObjectPtr<UNiagaraComponent> WeakEffect = Effect;
+	FTimerHandle Handle;
+	GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [WeakEffect]()
+	{
+		if (WeakEffect.IsValid())
+		{
+			WeakEffect->DestroyComponent();
+		}
+	}), 1.0f, false);
+}
+
+void USGBattleSubsystem::ClearBattleEffects()
+{
+	int32 Removed = 0;
+	for (UNiagaraComponent* Effect : BattleEffects)
+	{
+		if (IsValid(Effect))
+		{
+			Effect->DestroyComponent();
+			++Removed;
+		}
+	}
+	BattleEffects.Reset();
+	SwapAccessory = nullptr; // a gear change still in progress is called off
+	SwapTurnsLeft = 0;
+	UE_LOG(LogSG, Log, TEXT("Battle effects cleared (%d still alive)"), Removed);
+}
+
+float USGBattleSubsystem::ThinkSeconds() const
+{
+	return GetDefault<USGBattleSettings>()->EnemyThinkSeconds * USGUserSettings::PaceScale(this);
+}
+
+float USGBattleSubsystem::GapSeconds() const
+{
+	return GetDefault<USGBattleSettings>()->TurnGapSeconds * USGUserSettings::PaceScale(this);
+}
+
+// =============================================================================================
+// Gear: change an accessory mid-battle (post-slice). Costs the hero's turns: the beast's gear is quicker.
+// =============================================================================================
+
+FText USGBattleSubsystem::DescribeGear(const USGAccessoryDefinition* Accessory) const
+{
+	const ASGHeroCharacter* Hero = GetHero();
+	if (!Accessory || !Hero)
+	{
+		return FText::GetEmpty();
+	}
+	const USGAccessoryDefinition* Current = Hero->GetEquipped(Accessory->Slot);
+	const int32 Turns = Accessory->GetBattleSwapTurns();
+	return FText::Format(LOCTEXT("GearDescribe", "{0} ({1}): {2}   replaces {3}   -   takes {4} {4}|plural(one=turn,other=turns)"),
+		USGAccessoryDefinition::GetSlotLabel(Accessory->Slot),
+		Accessory->IsBeastSlot() ? LOCTEXT("GearBeast", "Rougarou") : LOCTEXT("GearHero", "Hero"),
+		Accessory->DescribeBonus(),
+		Current ? Current->DisplayName : LOCTEXT("GearNothing", "nothing"),
+		Turns);
+}
+
+void USGBattleSubsystem::OpenGearMenu()
+{
+	GearMenu.Reset();
+	if (const ASGHeroCharacter* Hero = GetHero())
+	{
+		for (const USGAccessoryDefinition* Accessory : Hero->GetOwnedAccessories())
+		{
+			if (Accessory && !Hero->IsEquipped(Accessory))
+			{
+				GearMenu.Add(Accessory);
+			}
+		}
+	}
+	GearMenuIndex = FMath::Clamp(GearMenuIndex, 0, FMath::Max(GearMenu.Num() - 1, 0));
+	TurnState = ESGTurnState::SelectingGear;
+	ShowMessage(GearMenu.IsValidIndex(GearMenuIndex) ? DescribeGear(GearMenu[GearMenuIndex]) : FText::GetEmpty());
+}
+
+void USGBattleSubsystem::ConfirmGear()
+{
+	if (!GetHero() || !GearMenu.IsValidIndex(GearMenuIndex))
+	{
+		return;
+	}
+	SwapAccessory = GearMenu[GearMenuIndex];
+	SwapTurnsLeft = SwapAccessory->GetBattleSwapTurns();
+	UE_LOG(LogSG, Log, TEXT("Gear change: %s (%d turn(s))"), *SwapAccessory->GetName(), SwapTurnsLeft);
+	TurnState = ESGTurnState::Acting;
+	ProgressGearSwap();
+}
+
+void USGBattleSubsystem::ProgressGearSwap()
+{
+	ASGHeroCharacter* Hero = GetHero();
+	if (!Hero || !SwapAccessory)
+	{
+		SwapAccessory = nullptr;
+		EndTurn();
+		return;
+	}
+	--SwapTurnsLeft;
+	const FText Who = SwapAccessory->IsBeastSlot() && Hero->GetBeast() ? Hero->GetBeast()->GetBeastName() : Hero->GetUnitDisplayName();
+	if (SwapTurnsLeft <= 0)
+	{
+		Hero->Equip(SwapAccessory);
+		ShowMessage(FText::Format(LOCTEXT("GearOn", "{0} puts on {1}   {2}"), Who, SwapAccessory->DisplayName, SwapAccessory->DescribeBonus()));
+		if (HUD)
+		{
+			HUD->ShowPopup(LOCTEXT("GearOnPopup", "GEAR ON"), FLinearColor(0.62f, 0.85f, 0.72f), Hero);
+		}
+		UE_LOG(LogSG, Log, TEXT("Gear change done: %s"), *SwapAccessory->GetName());
+		SwapAccessory = nullptr;
+	}
+	else
+	{
+		ShowMessage(FText::Format(LOCTEXT("GearChanging", "{0} is changing into {1}...   {2} more {2}|plural(one=turn,other=turns)"),
+			Who, SwapAccessory->DisplayName, SwapTurnsLeft));
+	}
+	RefreshHUD();
+	GetWorld()->GetTimerManager().SetTimer(TurnTimer, this, &USGBattleSubsystem::EndTurn, ThinkSeconds() * 2.0f + 0.4f, false);
 }
 
 void USGBattleSubsystem::PlayAutoTurn()
@@ -1200,14 +1407,14 @@ void USGBattleSubsystem::PlayAutoTurn()
 	const float Spirit = Hero->GetAttributes()->GetSpirit();
 	const float HealthShare = Hero->GetAttributes()->GetHealth() / FMath::Max(Hero->GetAttributes()->GetMaxHealth(), 1.0f);
 	const USGSkillDefinition* Choice = nullptr;
-	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(true))
+	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(true, true))
 	{
 		if (Spirit >= Skill->SpiritCost)
 		{
 			Choice = Skill;
 		}
 	}
-	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(false))
+	for (const USGSkillDefinition* Skill : Hero->GetLearnedSkills(false, true))
 	{
 		if (Choice || Spirit < Skill->SpiritCost)
 		{
@@ -1255,7 +1462,23 @@ float USGBattleSubsystem::AwardVictoryXP()
 		}
 	}
 	const FSGLevelUpReport Report = Hero->AddXP(Earned);
-	ShowMessage(FText::Format(LOCTEXT("VictoryXP", "VICTORY     +{0} XP"), FText::AsNumber(Earned)));
+	// Accessories this fight was guarding (worn at once if the slot is empty, otherwise in the bag).
+	FString Found;
+	if (const ASGEncounter* Encounter = ActiveEncounter.Get())
+	{
+		for (const USGAccessoryDefinition* Reward : Encounter->GetRewards())
+		{
+			if (Reward && !Hero->GetOwnedAccessories().Contains(Reward))
+			{
+				Hero->AddAccessory(Reward, /*bEquipIfFree*/ true);
+				Found += (Found.IsEmpty() ? TEXT("") : TEXT(", ")) + Reward->DisplayName.ToString();
+				UE_LOG(LogSG, Log, TEXT("Victory reward: %s"), *Reward->GetName());
+			}
+		}
+	}
+	ShowMessage(Found.IsEmpty()
+		? FText::Format(LOCTEXT("VictoryXP", "VICTORY     +{0} XP"), FText::AsNumber(Earned))
+		: FText::Format(LOCTEXT("VictoryXPFound", "VICTORY     +{0} XP     Found: {1}"), FText::AsNumber(Earned), FText::FromString(Found)));
 	if (!Report.LeveledUp())
 	{
 		return 0.0f;
@@ -1331,7 +1554,7 @@ void USGBattleSubsystem::HandleReactionNotice(const FSGReactionNotice& Notice)
 
 void USGBattleSubsystem::HandleReactionWindowsChanged(bool bAnyOpen)
 {
-	if (HUD && GetDefault<USGBattleSettings>()->bShowReactionWindows)
+	if (HUD && GetDefault<USGBattleSettings>()->bShowReactionWindows && USGUserSettings::GetData(this).bShowParryCue)
 	{
 		HUD->SetReactionCue(bAnyOpen ? GetHero() : nullptr);
 	}
@@ -1404,7 +1627,7 @@ void USGBattleSubsystem::StageUnits(ASGBattleArena* Arena)
 
 	// Camera: cut (the screen is covered) to the arena camera and layer the battle sway on top.
 	Player->SetViewTarget(Arena);
-	if (!ActiveCameraModifier.IsValid())
+	if (!ActiveCameraModifier.IsValid() && USGUserSettings::GetData(this).bScreenShake)
 	{
 		if (UClass* ModifierClass = GetDefault<USGBattleSettings>()->BattleCameraModifierClass.LoadSynchronous())
 		{
@@ -1603,6 +1826,16 @@ void USGBattleSubsystem::RefreshHUD()
 		}
 		HUD->SetMenu(bSkillMenuIsSpecials ? LOCTEXT("SpecialsTitle", "Spirit Specials") : LOCTEXT("SkillsTitle", "Beast Skills"),
 			Entries, SkillMenuIndex);
+	}
+	else if (TurnState == ESGTurnState::SelectingGear)
+	{
+		for (const USGAccessoryDefinition* Accessory : GearMenu)
+		{
+			const int32 Turns = Accessory->GetBattleSwapTurns();
+			Entries.Add(MakeEntry(FText::Format(LOCTEXT("GearEntry", "{0}   [{1}, {2} {2}|plural(one=turn,other=turns)]"),
+				Accessory->DisplayName, USGAccessoryDefinition::GetSlotLabel(Accessory->Slot), Turns), true));
+		}
+		HUD->SetMenu(LOCTEXT("GearTitle", "Gear  -  change an accessory"), Entries, GearMenuIndex);
 	}
 	else if (TurnState == ESGTurnState::SelectingTarget)
 	{

@@ -16,6 +16,7 @@
 #include "SG/Abilities/SGSkillAbility.h"
 #include "SG/Abilities/SGStatEffects.h"
 #include "SG/Progression/SGAccessoryDefinition.h"
+#include "SG/Core/SGUserSettings.h"
 #include "SG/Progression/SGHeroProgression.h"
 #include "SG/Progression/SGSkillDefinition.h"
 #include "SG/Core/SGGameplayTags.h"
@@ -90,6 +91,10 @@ void ASGHeroCharacter::BeginPlay()
 	for (const USGAccessoryDefinition* Accessory : StartingAccessories)
 	{
 		Equip(Accessory);
+	}
+	for (const USGAccessoryDefinition* Accessory : StartingInventory)
+	{
+		AddAccessory(Accessory, /*bEquipIfFree*/ false);
 	}
 	InitializeStats(BaseStats, StatGrowthPerLevel, HeroLevel);
 
@@ -253,26 +258,56 @@ TArray<const USGSkillDefinition*> ASGHeroCharacter::GrantUnlockedSkills()
 			FGameplayAbilitySpec Spec(USGSkillAbility::StaticClass(), HeroLevel, INDEX_NONE, const_cast<USGSkillDefinition*>(Skill));
 			SkillSpecs.Add(Skill, AbilitySystem->GiveAbility(Spec));
 			Granted.Add(Skill);
+			// A full Beast Skill menu: the new skill waits on the bench until the player swaps it in.
+			if (!Skill->IsSpiritSpecial() && GetLearnedSkills(false, true).Num() > MaxActiveBeastSkills)
+			{
+				InactiveSkills.Add(Skill);
+			}
 			UE_LOG(LogSG, Log, TEXT("%s learned %s (Lv%d)"), *GetName(), *Skill->GetName(), Skill->UnlockLevel);
 		}
 	}
 	return Granted;
 }
 
-TArray<const USGSkillDefinition*> ASGHeroCharacter::GetLearnedSkills(bool bSpiritSpecials) const
+TArray<const USGSkillDefinition*> ASGHeroCharacter::GetLearnedSkills(bool bSpiritSpecials, bool bActiveOnly) const
 {
 	TArray<const USGSkillDefinition*> Out;
 	if (Progression)
 	{
 		for (const USGSkillDefinition* Skill : Progression->Skills)
 		{
-			if (Skill && SkillSpecs.Contains(Skill) && Skill->IsSpiritSpecial() == bSpiritSpecials)
+			if (Skill && SkillSpecs.Contains(Skill) && Skill->IsSpiritSpecial() == bSpiritSpecials
+				&& (!bActiveOnly || !InactiveSkills.Contains(Skill)))
 			{
 				Out.Add(Skill);
 			}
 		}
 	}
 	return Out;
+}
+
+bool ASGHeroCharacter::IsSkillActive(const USGSkillDefinition* Skill) const
+{
+	return Skill && SkillSpecs.Contains(Skill) && !InactiveSkills.Contains(Skill);
+}
+
+bool ASGHeroCharacter::SetSkillActive(const USGSkillDefinition* Skill, bool bActive)
+{
+	if (!Skill || !SkillSpecs.Contains(Skill))
+	{
+		return false;
+	}
+	if (!bActive)
+	{
+		InactiveSkills.Add(Skill);
+		return true;
+	}
+	if (!Skill->IsSpiritSpecial() && !IsSkillActive(Skill) && GetLearnedSkills(false, true).Num() >= MaxActiveBeastSkills)
+	{
+		return false; // the menu is full: take one out first
+	}
+	InactiveSkills.Remove(Skill);
+	return true;
 }
 
 FGameplayAbilitySpecHandle ASGHeroCharacter::GetSkillSpec(const USGSkillDefinition* Skill) const
@@ -291,22 +326,60 @@ const USGAccessoryDefinition* ASGHeroCharacter::GetEquipped(ESGAccessorySlot Slo
 	return Entry ? Entry->Definition.Get() : nullptr;
 }
 
-void ASGHeroCharacter::Equip(const USGAccessoryDefinition* Accessory)
+bool ASGHeroCharacter::IsEquipped(const USGAccessoryDefinition* Accessory) const
+{
+	return Accessory && GetEquipped(Accessory->Slot) == Accessory;
+}
+
+TArray<const USGAccessoryDefinition*> ASGHeroCharacter::GetOwnedAccessories() const
+{
+	TArray<const USGAccessoryDefinition*> Out;
+	for (const USGAccessoryDefinition* Accessory : OwnedAccessories)
+	{
+		Out.Add(Accessory);
+	}
+	return Out;
+}
+
+bool ASGHeroCharacter::AddAccessory(const USGAccessoryDefinition* Accessory, bool bEquipIfFree)
 {
 	if (!Accessory)
 	{
-		return;
+		return false;
 	}
-	// Take off whatever is in the slot first: its stats and its mesh.
-	if (FSGEquippedAccessory* Old = Equipped.Find(Accessory->Slot))
+	OwnedAccessories.AddUnique(const_cast<USGAccessoryDefinition*>(Accessory));
+	if (bEquipIfFree && !GetEquipped(Accessory->Slot))
+	{
+		Equip(Accessory);
+		return true;
+	}
+	return IsEquipped(Accessory);
+}
+
+void ASGHeroCharacter::Unequip(ESGAccessorySlot Slot)
+{
+	// Take off its stats and its mesh. The accessory itself stays owned.
+	if (FSGEquippedAccessory* Old = Equipped.Find(Slot))
 	{
 		AbilitySystem->RemoveActiveGameplayEffect(Old->Effect);
 		if (Old->MeshComponent)
 		{
 			Old->MeshComponent->DestroyComponent();
 		}
-		Equipped.Remove(Accessory->Slot);
+		Equipped.Remove(Slot);
+		UE_LOG(LogSG, Log, TEXT("%s unequipped slot %s"), *GetName(), *UEnum::GetValueAsString(Slot));
 	}
+}
+
+void ASGHeroCharacter::Equip(const USGAccessoryDefinition* Accessory)
+{
+	if (!Accessory)
+	{
+		return;
+	}
+	OwnedAccessories.AddUnique(const_cast<USGAccessoryDefinition*>(Accessory));
+	// Take off whatever is in the slot first.
+	Unequip(Accessory->Slot);
 
 	FSGEquippedAccessory Entry;
 	Entry.Definition = const_cast<USGAccessoryDefinition*>(Accessory);
@@ -397,16 +470,19 @@ void ASGHeroCharacter::Move(const FInputActionValue& Value)
 
 void ASGHeroCharacter::Look(const FInputActionValue& Value)
 {
-	ApplyLook(Value.Get<FVector2D>(), StickLookSensitivity);
+	ApplyLook(Value.Get<FVector2D>(), StickLookSensitivity, /*bMouse*/ false);
 }
 
 void ASGHeroCharacter::MouseLook(const FInputActionValue& Value)
 {
-	ApplyLook(Value.Get<FVector2D>(), MouseLookSensitivity);
+	ApplyLook(Value.Get<FVector2D>(), MouseLookSensitivity, /*bMouse*/ true);
 }
 
-void ASGHeroCharacter::ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity)
+void ASGHeroCharacter::ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity, bool bMouse)
 {
-	AddControllerYawInput(LookAxis.X * Sensitivity.X);
-	AddControllerPitchInput(LookAxis.Y * Sensitivity.Y);
+	// The player's own scale and invert (Tab menu > Settings) on top of the Blueprint's tuning.
+	const FSGUserSettingsData& User = USGUserSettings::GetData(this);
+	const float Scale = bMouse ? User.MouseSensitivity : User.StickSensitivity;
+	AddControllerYawInput(LookAxis.X * Sensitivity.X * Scale);
+	AddControllerPitchInput(LookAxis.Y * Sensitivity.Y * Scale * (User.bInvertY ? -1.0f : 1.0f));
 }

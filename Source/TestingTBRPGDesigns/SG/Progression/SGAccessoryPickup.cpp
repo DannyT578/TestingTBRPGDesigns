@@ -58,11 +58,15 @@ void ASGAccessoryPickup::HandleOverlap(UPrimitiveComponent* OverlappedComponent,
 	{
 		return;
 	}
-	Hero->Equip(Accessory);
+	// Worn at once if its slot is free; otherwise it goes in the bag (Tab menu > Accessories to swap).
+	const bool bWorn = Hero->AddAccessory(Accessory, /*bEquipIfFree*/ true);
 	if (ASGPlayerController* Player = Cast<ASGPlayerController>(Hero->GetController()))
 	{
-		Player->ShowToast(FText::Format(LOCTEXT("Equipped", "{0} found and equipped ({1})   {2}"), Accessory->DisplayName,
-			Accessory->IsBeastSlot() ? LOCTEXT("Beast", "Rougarou") : LOCTEXT("Hero", "Hero"), Accessory->DescribeBonus()));
+		const FText Wearer = Accessory->IsBeastSlot() ? LOCTEXT("Beast", "Rougarou") : LOCTEXT("Hero", "Hero");
+		Player->ShowToast(bWorn
+			? FText::Format(LOCTEXT("Equipped", "{0} found and equipped ({1})   {2}"), Accessory->DisplayName, Wearer, Accessory->DescribeBonus())
+			: FText::Format(LOCTEXT("Bagged", "{0} found ({1})   {2}   -   in your bag: Tab to wear it"), Accessory->DisplayName, Wearer,
+				Accessory->DescribeBonus()));
 	}
 	Destroy();
 }

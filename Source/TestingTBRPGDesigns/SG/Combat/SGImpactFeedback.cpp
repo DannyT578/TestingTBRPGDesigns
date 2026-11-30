@@ -7,6 +7,7 @@
 #include "SG/Battle/SGBattleCameraSwayModifier.h"
 #include "SG/Combat/SGAimRingConfig.h"
 #include "SG/Core/SGBattleSettings.h"
+#include "SG/Core/SGUserSettings.h"
 
 namespace
 {
@@ -27,6 +28,10 @@ void SGImpactFeedback::Play(const UObject* WorldContext, const TArray<AActor*>& 
 	{
 		return;
 	}
+	// Player settings can turn either off (motion comfort).
+	const FSGUserSettingsData& User = USGUserSettings::GetData(World);
+	HitstopSeconds = User.bHitStop ? HitstopSeconds : 0.0f;
+	ShakeAmplitude = User.bScreenShake ? ShakeAmplitude : 0.0f;
 
 	if (HitstopSeconds > 0.0f)
 	{

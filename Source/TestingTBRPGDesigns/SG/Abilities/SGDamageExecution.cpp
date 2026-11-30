@@ -4,6 +4,8 @@
 #include "SG/Abilities/SGAttributeSet.h"
 #include "SG/Core/SGBattleSettings.h"
 #include "SG/Core/SGGameplayTags.h"
+#include "SG/Core/SGUserSettings.h"
+#include "SG/Characters/SGHeroCharacter.h"
 
 namespace
 {
@@ -61,7 +63,12 @@ void USGDamageExecution::Execute_Implementation(const FGameplayEffectCustomExecu
 
 	const float Multiplier = Spec.GetSetByCallerMagnitude(SGTags::Data_DamageMultiplier, /*WarnIfNotFound*/ false, /*Default*/ 1.0f);
 	const float Variance = FMath::FRandRange(1.0f - Settings->DamageVariance, 1.0f + Settings->DamageVariance);
-	const float Raw = (Attack - Defense * Settings->DefenseWeight) * Variance * Multiplier;
+	// Difficulty (player setting): scales damage taken by the hero and dealt to enemies.
+	const UAbilitySystemComponent* TargetASC = ExecutionParams.GetTargetAbilitySystemComponent();
+	const AActor* TargetActor = TargetASC ? TargetASC->GetAvatarActor() : nullptr;
+	const float DifficultyScale = Cast<ASGHeroCharacter>(TargetActor)
+		? USGUserSettings::DamageToHeroScale(TargetActor) : USGUserSettings::DamageToEnemyScale(TargetActor);
+	const float Raw = (Attack - Defense * Settings->DefenseWeight) * Variance * Multiplier * DifficultyScale;
 	const float Damage = FMath::Max(Settings->MinimumDamage, FMath::RoundToFloat(Raw));
 
 	// Damage is just a negative change to Health; USGAttributeSet clamps the result at 0.

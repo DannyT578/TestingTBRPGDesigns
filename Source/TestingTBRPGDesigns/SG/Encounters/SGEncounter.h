@@ -7,6 +7,7 @@
 class UCapsuleComponent;
 class USGBattleFormation;
 class USGEnemyDefinition;
+class USGAccessoryDefinition;
 class USkeletalMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSGEncounterEvent, class ASGEncounter*, Encounter);
@@ -66,6 +67,23 @@ protected:
 	// The slice's last fight (the boss): winning it shows the end screen.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Encounter")
 	bool bFinalEncounter = false;
+
+	// Accessories won with this fight (worn at once if the slot is free, otherwise into the bag).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Encounter")
+	TArray<TObjectPtr<USGAccessoryDefinition>> Rewards;
+
+public:
+	TArray<const USGAccessoryDefinition*> GetRewards() const
+	{
+		TArray<const USGAccessoryDefinition*> Out;
+		for (const USGAccessoryDefinition* Reward : Rewards)
+		{
+			Out.Add(Reward);
+		}
+		return Out;
+	}
+
+protected:
 
 private:
 	// Runtime state only. Respawn rules (QUESTIONS Q5) will reset this later.

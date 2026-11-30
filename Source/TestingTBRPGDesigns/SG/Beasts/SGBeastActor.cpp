@@ -6,6 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NiagaraFunctionLibrary.h"
+#include "SG/Battle/SGBattleSubsystem.h"
 #include "TimerManager.h"
 #include "SG/Animation/SGClipAnimInstance.h"
 #include "SG/Characters/SGHeroCharacter.h"
@@ -145,7 +146,7 @@ float ASGBeastActor::Summon()
 	}
 	if (EruptionSystem)
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, EruptionSystem, HomeLocation, HomeRotation);
+		USGBattleSubsystem::SpawnEffect(this, EruptionSystem, HomeLocation, HomeRotation);
 	}
 	UpdatePresentation(0.0f);
 	return SummonSeconds;

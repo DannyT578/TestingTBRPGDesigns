@@ -69,6 +69,26 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Turns")
 	bool bRestoreHeroAfterVictory = true;
 
+	// ---- Effects and gear (post-slice feedback) ----
+
+	// A skill buff never lasts longer than this many of its owner's turns (whatever the skill asset says),
+	// and its aura goes with it. Everything is cleared when the battle ends either way.
+	UPROPERTY(Config, EditAnywhere, Category = "Effects", meta = (ClampMin = "1"))
+	int32 MaxBuffTurns = 2;
+
+	// One-shot battle VFX (skill impacts, boss phase, beast summon) are stopped after this long, even if
+	// the Niagara system loops. Several pack systems are "Infinite" and would otherwise never end.
+	UPROPERTY(Config, EditAnywhere, Category = "Effects", meta = (ClampMin = "0.2", Units = "s"))
+	float MaxEffectSeconds = 2.5f;
+
+	// Changing an accessory in battle (the Gear action) costs this many of the hero's turns, unless the
+	// accessory sets its own. The beast's gear is quicker to swap than the hero's.
+	UPROPERTY(Config, EditAnywhere, Category = "Gear", meta = (ClampMin = "1"))
+	int32 HeroSwapTurns = 2;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Gear", meta = (ClampMin = "1"))
+	int32 BeastSwapTurns = 1;
+
 	// ---- Debug ----
 
 	// The hero attacks the first living enemy automatically on its turn. For automated testing
@@ -90,6 +110,19 @@ public:
 	// reads the enemy's animation, so turn this off to judge the windows by eye.
 	UPROPERTY(Config, EditAnywhere, Category = "Debug")
 	bool bShowReactionWindows = true;
+
+	// Input replay for automated tests (my tools can't press keys in PIE). Comma list played through the
+	// controller's real input handlers, one step every DebugInputStepSeconds:
+	//   menu confirm back up down left right   - the keys
+	//   waitturn                               - wait until the battle menu is waiting for a command
+	//   hold:<seconds>                         - pause (e.g. for a screenshot)
+	//   auto                                   - turn the player's Auto battle on for this session (not saved)
+	// Empty = off. Keep empty for play.
+	UPROPERTY(Config, EditAnywhere, Category = "Debug")
+	FString DebugInputScript;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Debug", meta = (ClampMin = "0.05", Units = "s"))
+	float DebugInputStepSeconds = 0.6f;
 
 	// Starts straight in exploration (no title screen). For automated tests; keep off for play.
 	UPROPERTY(Config, EditAnywhere, Category = "Debug")

@@ -77,8 +77,17 @@ public:
 	/** Adds XP, levels up as often as it reaches (stats grow, new skills are granted). */
 	FSGLevelUpReport AddXP(int32 Amount);
 
-	/** Learned skills of one kind, in progression order. */
-	TArray<const USGSkillDefinition*> GetLearnedSkills(bool bSpiritSpecials) const;
+	/** Learned skills of one kind, in progression order. bActiveOnly: only the ones set to show in battle. */
+	TArray<const USGSkillDefinition*> GetLearnedSkills(bool bSpiritSpecials, bool bActiveOnly = false) const;
+
+	// ---- Skill loadout (Tab menu) ----
+	// Beast Skills are limited to MaxActiveBeastSkills in the battle menu; the player picks which.
+
+	bool IsSkillActive(const USGSkillDefinition* Skill) const;
+	/** Shows/hides a learned skill in the battle menu. False if that would break the Beast Skill limit. */
+	bool SetSkillActive(const USGSkillDefinition* Skill, bool bActive);
+	int32 GetMaxActiveBeastSkills() const { return MaxActiveBeastSkills; }
+	const USGHeroProgression* GetProgression() const { return Progression; }
 
 	/** The granted ability spec that runs Skill (invalid if not learned). */
 	FGameplayAbilitySpecHandle GetSkillSpec(const USGSkillDefinition* Skill) const;
@@ -89,6 +98,17 @@ public:
 	void Equip(const USGAccessoryDefinition* Accessory);
 
 	const USGAccessoryDefinition* GetEquipped(ESGAccessorySlot Slot) const;
+
+	/** Takes off whatever is in Slot (it stays in the inventory). */
+	void Unequip(ESGAccessorySlot Slot);
+
+	bool IsEquipped(const USGAccessoryDefinition* Accessory) const;
+
+	/** Adds Accessory to the inventory (once). bEquipIfFree: also wear it if its slot is empty. Returns true if worn. */
+	bool AddAccessory(const USGAccessoryDefinition* Accessory, bool bEquipIfFree);
+
+	/** Every accessory the hero owns, worn or not, in the order they were found. */
+	TArray<const USGAccessoryDefinition*> GetOwnedAccessories() const;
 
 	/** The spirit beast bound to this hero (spawned hidden at BeginPlay; null if BeastClass is unset). */
 	UFUNCTION(BlueprintPure, Category = "Beast")
@@ -133,6 +153,14 @@ protected:
 	// Worn from the start (hero AND beast slots).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Progression")
 	TArray<TObjectPtr<USGAccessoryDefinition>> StartingAccessories;
+
+	// Owned from the start but not worn (in the bag: equip them from the Tab menu or the battle Gear action).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Progression")
+	TArray<TObjectPtr<USGAccessoryDefinition>> StartingInventory;
+
+	// How many Beast Skills the battle menu holds at once. Learning more means choosing (Tab menu > Skills).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Progression", meta = (ClampMin = "1"))
+	int32 MaxActiveBeastSkills = 4;
 
 	// This hero's permanent beast (Bible: one beast per hero, no swapping). BP_SGBeast_Rougarou for the slice.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Beast")
@@ -204,8 +232,11 @@ private:
 	// Not a UPROPERTY: the skill assets are kept alive by Progression, which lists them.
 	TMap<const USGSkillDefinition*, FGameplayAbilitySpecHandle> SkillSpecs;
 	UPROPERTY(Transient) TMap<ESGAccessorySlot, FSGEquippedAccessory> Equipped;
+	UPROPERTY(Transient) TArray<TObjectPtr<USGAccessoryDefinition>> OwnedAccessories;
+	// Learned skills the player took out of the battle menu.
+	TSet<const USGSkillDefinition*> InactiveSkills;
 
-	void ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity);
+	void ApplyLook(const FVector2D& LookAxis, const FVector2D& Sensitivity, bool bMouse);
 
 	// The beast steps in front on a parry and goes back home after the attack (Bible: "the beast can
 	// step in front to block"). Bound to the reaction component's notices.

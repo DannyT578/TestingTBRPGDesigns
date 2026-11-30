@@ -57,8 +57,14 @@ class TESTINGTBRPGDESIGNS_API ASGPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	ASGPlayerController();
+
 	UFUNCTION(BlueprintCallable, Category = "Play Mode")
 	void SetPlayMode(ESGPlayMode NewMode);
+
+	/** The Tab menu (Skills / Inventory / Accessories / Settings). Opens only while exploring. */
+	void ToggleHub();
+	bool IsHubOpen() const { return bHubOpen; }
 
 	UFUNCTION(BlueprintPure, Category = "Play Mode")
 	ESGPlayMode GetPlayMode() const { return PlayMode; }
@@ -94,6 +100,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Battle")
 	TArray<FSGReactionInput> ReactionInputs;
 
+	// Opens / closes the Tab menu (Tab / gamepad Start). Mapped in both the exploration and battle contexts
+	// (the menu itself runs on the battle contexts). Soft so the default path works without a Blueprint edit.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TSoftObjectPtr<class UInputAction> MenuAction;
+
 	// Contexts active while walking the dungeon (movement, camera, jump).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TArray<FSGInputContextEntry> ExplorationContexts;
@@ -125,4 +136,14 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class USGScreenWidget> Screen;
 	EScreen ActiveScreen = EScreen::None;
 	int32 ScreenIndex = 0;
+
+	// ---- Debug input replay (SGBattleSettings.DebugInputScript) ----
+	void StepDebugInput();
+	TArray<FString> DebugInputSteps;
+	FTimerHandle DebugInputTimer;
+
+	// ---- Tab menu ----
+	void CloseHub();
+	UPROPERTY(Transient) TObjectPtr<class USGHubWidget> Hub;
+	bool bHubOpen = false;
 };
